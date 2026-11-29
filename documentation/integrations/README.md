@@ -1,3 +1,13 @@
-# Integrações
+# Credenciais e uso autorizado
 
-Scopus, Web of Science e Google Drive devem usar APIs oficiais, OAuth/API keys configuradas localmente e validação real. Nenhuma credencial deve ser enviada ao frontend público ou versionada.
+1. **Scopus.** Registre a aplicação no portal Elsevier e gere a API Key. Se houver acesso institucional, comece com o perfil UFRGS e confirme com a biblioteca se a licença inclui consulta automatizada, VPN ou IP institucional e token. Informe o Institutional Token somente quando fornecido para esse acesso. [Portal Elsevier](https://dev.elsevier.com/) · [Limites e configurações](https://dev.elsevier.com/api_key_settings.html)
+2. **Web of Science.** Cadastre uma aplicação no portal Clarivate e solicite acesso ao produto autorizado. Use Starter para o acesso inicial ou Expanded se a instituição já dispuser da licença. A Starter oferece metadados básicos e suas permissões de citações dependem do plano. [Starter](https://developer.clarivate.com/apis/wos-starter) · [Expanded](https://developer.clarivate.com/apis/wos)
+3. **CAFe.** O login de biblioteca dá acesso aos recursos institucionais conforme o vínculo. A chave e o token de API são emitidos separadamente. A tela do Research Hub recebe a chave e o token, quando aplicável. [Portal de Periódicos CAPES](https://www.periodicos.capes.gov.br/)
+
+## Retenção, exportação e compartilhamento
+
+A permissão para consulta automatizada e a licença aplicável definem quais dados podem ser retidos, por quanto tempo, para quais finalidades e com quem podem ser compartilhados. Confirme essas condições com o provedor e a instituição antes da coleta. Para Scopus, o modo de busca federada descrito pela Elsevier restringe resumos, referências e retenção. Habilite a recuperação adicional somente quando os termos aplicáveis ao seu caso autorizarem esses campos. A API não consegue determinar a licença contratual do seu perfil pelo código HTTP. [Políticas de uso da Elsevier](https://dev.elsevier.com/policy.html) · [Condições do produto Clarivate](https://developer.clarivate.com/apis/wos-starter)
+
+Enviar uma planilha ao ChatGPT é uma transferência a outro serviço. Confirme autorização para transferência, processamento e finalidade de uso de cada campo com a instituição e o provedor. O aplicativo gera planilhas com os metadados que o adaptador mapeia. Campos ausentes estão no relatório. O SQLite contém a metodologia, as quantidades, as limitações e caminhos de saída. Os registros em memória ficam disponíveis para exportação até encerrar o processo.
+
+Scopus usa `TITLE-ABS-KEY`. A Web of Science usa `TS` na Core Collection (`WOS`) e inclui Keywords Plus na indexação por tópico. Equações com os mesmos termos podem produzir resultados distintos. As contagens de citações e os resultados de cada base são preservados separadamente.

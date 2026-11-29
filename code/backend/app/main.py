@@ -1,29 +1,37 @@
+import os
 from pathlib import Path
-import subprocess
-import shutil
-from fastapi import FastAPI, HTTPException
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+
+from . import connections, exports, research
+from .security import TOKEN, LoopbackProtection
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
-app = FastAPI(title="LCR Research Hub Local API", version="1.1.1")
+app = FastAPI(title="LCR Research Hub Local API", version="1.2.0", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(LoopbackProtection)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request: Request, error: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": "Revise os campos e limites informados.",
+                                                 "fields": [item["loc"] for item in error.errors()]})
+
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "runtime": "local", "version": app.version}
+async def health():
+    return {"service": "lcr-research-hub", "status": "ok", "runtime": "local", "version": app.version,
+            "build": os.getenv("LCR_BUILD_ID", "local"), "session": TOKEN, "instance": os.getenv("LCR_INSTANCE_ID", "")}
 
-@app.post("/api/storage/select-folder")
-def select_folder():
-    if shutil.which("zenity"):
-        result = subprocess.run(["zenity", "--file-selection", "--directory", "--title=LCR Research Hub: escolher pasta"], capture_output=True, text=True)
-        if result.returncode == 0 and result.stdout.strip():
-            return {"path": str(Path(result.stdout.strip()).expanduser().resolve())}
-        return {"cancelled": True}
-    raise HTTPException(status_code=501, detail="Seletor nativo indisponível. Instale o pacote zenity.")
+
+app.include_router(connections.router)
+app.include_router(research.router)
+app.include_router(exports.router)
 
 if DIST.exists():
-    # Keep both routes during the transition so an older local dist cannot break.
-    app.mount("/LCR-ResearchHub", StaticFiles(directory=DIST, html=True), name="legacy-frontend")
     app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
 else:
     @app.get("/")

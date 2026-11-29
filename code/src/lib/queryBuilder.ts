@@ -1,20 +1,10 @@
-export type QueryFilters = { startYear?: string; endYear?: string; documentType?: string; language?: string };
-
-export function buildQueries(expression: string, filters: QueryFilters = {}) {
+export function buildQueries(expression: string) {
   const raw = expression.trim();
-  const hasScopus = /TITLE-ABS-KEY\s*\(/i.test(raw);
-  const hasWos = /\bTS\s*=\s*\(/i.test(raw);
-  const scopus = hasScopus ? raw : 'TITLE-ABS-KEY(\n  ' + raw + '\n)';
-  const wos = hasWos ? raw : 'TS=(\n  ' + raw + '\n)';
-  return { scopus: appendFilters(scopus, filters), webOfScience: appendFilters(wos, filters) };
-}
-
-function appendFilters(query: string, filters: QueryFilters) {
-  const parts = [
-    filters.startYear ? 'PUBYEAR > ' + (Number(filters.startYear) - 1) : '',
-    filters.endYear ? 'PUBYEAR < ' + (Number(filters.endYear) + 1) : '',
-    filters.documentType ? 'DOCTYPE("' + filters.documentType + '")' : '',
-    filters.language ? 'LANGUAGE("' + filters.language + '")' : ''
-  ].filter(Boolean);
-  return parts.length ? '(' + query + ') AND ' + parts.join(' AND ') : query;
+  if (!raw) return {scopus: '', webOfScience: ''};
+  const generic = /^TITLE-ABS-KEY\s*\(([\s\S]*)\)$/i.exec(raw)?.[1]
+    ?? /^TS\s*=\s*\(([\s\S]*)\)$/i.exec(raw)?.[1] ?? raw;
+  return {
+    scopus: /^TITLE-ABS-KEY\s*\(/i.test(raw) ? raw : 'TITLE-ABS-KEY(\n  ' + generic.trim() + '\n)',
+    webOfScience: /^TS\s*=\s*\(/i.test(raw) ? raw : 'TS=(\n  ' + generic.trim() + '\n)',
+  };
 }
