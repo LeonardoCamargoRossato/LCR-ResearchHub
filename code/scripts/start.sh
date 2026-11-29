@@ -7,7 +7,7 @@ if [[ ! -x ".venv/bin/python" ]]; then
   exit 1
 fi
 . .venv/bin/activate
-if [[ ! -d "dist" ]]; then npm run build; fi
+npm run build
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8765 &
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
