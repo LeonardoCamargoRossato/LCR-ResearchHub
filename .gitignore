@@ -1,0 +1,8 @@
+code/.venv/
+code/node_modules/
+code/dist/
+code/data/
+code/exports/
+.env
+__pycache__/
+*.pyc
