@@ -1,31 +1,148 @@
 from pathlib import Path
-import subprocess
-import shutil
+from datetime import datetime, timezone
+from typing import Any
+import os, uuid, webbrowser
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .providers.scopus import ScopusProvider
+from .providers.web_of_science import WebOfScienceProvider
+from .storage.db import save_research, list_research, get_research
+from .exports.excel import export_results
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
-app = FastAPI(title="LCR Research Hub Local API", version="1.1.1")
+VERSION = "1.2.0"
+app = FastAPI(title="LCR Research Hub Local API", version=VERSION)
+connections: dict[str, dict[str, Any]] = {}
+results: dict[str, dict[str, Any]] = {}
+
+class ConnectionConfig(BaseModel):
+    institution: str = "UFRGS"
+    api_key: str = Field(min_length=1)
+    insttoken: str | None = None
+    api_mode: str = "starter"
+    remember: bool = False
+
+class ResearchInput(BaseModel):
+    name: str
+    question: str = ""
+    methodology: str = "cienciometrica"
+    keywords: list[str] = []
+    generic_expression: str
+    scopus_query: str = ""
+    web_of_science_query: str = ""
+    sources: list[str] = ["scopus", "wos"]
+    limit: int = Field(default=10, ge=1, le=1000)
+    execution_mode: str = "test"
+
+class ExportInput(BaseModel):
+    folder: str
+    create_subfolder: bool = True
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "runtime": "local", "version": app.version}
+    return {"status": "ok", "runtime": "local", "version": VERSION, "backend": "connected"}
+
+@app.get("/api/providers")
+def providers():
+    return {"providers": [{"id":"scopus","name":"Scopus","available":True},{"id":"wos","name":"Web of Science","available":True}]}
+
+@app.get("/api/connections")
+def connection_states():
+    return {key: {"status": value.get("status", "configured"), "institution": value.get("institution"), "api_mode": value.get("api_mode")} for key, value in connections.items()}
+
+@app.post("/api/connections/{provider}/configure")
+def configure_connection(provider: str, config: ConnectionConfig):
+    if provider not in {"scopus", "wos"}: raise HTTPException(404, "Provedor não implementado.")
+    connections[provider] = config.model_dump()
+    connections[provider]["status"] = "configured"
+    return {"provider": provider, "status": "configured", "institution": config.institution}
+
+@app.post("/api/connections/{provider}/validate")
+def validate_connection(provider: str):
+    config = connections.get(provider)
+    if not config: raise HTTPException(400, "Configure a credencial antes de validar.")
+    try:
+        client = ScopusProvider(config["api_key"], config.get("insttoken")) if provider == "scopus" else WebOfScienceProvider(config["api_key"], config.get("api_mode", "starter"))
+        result = client.validate_connection()
+        connections[provider]["status"] = result.get("status", "connected")
+        return {"provider": provider, **result}
+    except Exception as exc:
+        connections[provider]["status"] = "error"
+        raise HTTPException(502, str(exc))
+
+@app.delete("/api/connections/{provider}")
+def delete_connection(provider: str):
+    connections.pop(provider, None)
+    return {"provider": provider, "status": "not_configured"}
+
+@app.post("/api/research")
+def create_research(payload: ResearchInput):
+    research_id = str(uuid.uuid4())
+    item = payload.model_dump() | {"id": research_id, "created_at": datetime.now(timezone.utc).isoformat(), "status": "prepared", "results": {}}
+    save_research(item)
+    results[research_id] = item
+    return item
+
+@app.get("/api/research")
+def research_history():
+    return list_research()
+
+@app.get("/api/research/{research_id}")
+def research_detail(research_id: str):
+    item = results.get(research_id) or get_research(research_id)
+    if not item: raise HTTPException(404, "Pesquisa não encontrada.")
+    return item
+
+@app.post("/api/research/{research_id}/run")
+def run_research(research_id: str):
+    item = results.get(research_id) or get_research(research_id)
+    if not item: raise HTTPException(404, "Pesquisa não encontrada.")
+    run_results = {}
+    for provider in item["sources"]:
+        config = connections.get(provider)
+        if not config:
+            run_results[provider] = {"status":"not_configured","error":"Configure e valide este provedor."}
+            continue
+        try:
+            client = ScopusProvider(config["api_key"], config.get("insttoken")) if provider == "scopus" else WebOfScienceProvider(config["api_key"], config.get("api_mode", "starter"))
+            query = item["scopus_query"] if provider == "scopus" else item["web_of_science_query"]
+            found = client.search(query or item["generic_expression"], item["limit"])
+            run_results[provider] = {"status":"completed","total_found":found.total_found,"records_recovered":len(found.records),"limitations":found.limitations,"records":found.records}
+        except Exception as exc:
+            run_results[provider] = {"status":"error","error":str(exc),"records":[]}
+    item["results"] = run_results; item["status"] = "completed"
+    results[research_id] = item; save_research(item)
+    return item
+
+@app.post("/api/research/{research_id}/export")
+def export_research(research_id: str, payload: ExportInput):
+    item = results.get(research_id) or get_research(research_id)
+    if not item: raise HTTPException(404, "Pesquisa não encontrada.")
+    folder = Path(payload.folder).expanduser().resolve()
+    if not folder.exists() or not folder.is_dir(): raise HTTPException(400, "Pasta de destino inválida.")
+    target = folder / item["name"] if payload.create_subfolder else folder
+    target.mkdir(parents=True, exist_ok=True)
+    exported = {}
+    for provider, data in item.get("results", {}).items():
+        if data.get("status") != "completed": continue
+        xlsx, csv_path = export_results(target, provider, data.get("records", []), {"research_id": research_id, "question": item["question"], "generic_expression": item["generic_expression"], "executed_query": item.get(provider + "_query", ""), "total_found": data.get("total_found", 0)})
+        exported[provider] = {"xlsx": str(xlsx), "csv": str(csv_path), "records": len(data.get("records", []))}
+    item["exports"] = exported; save_research(item)
+    return {"research_id": research_id, "folder": str(target), "exports": exported}
 
 @app.post("/api/storage/select-folder")
 def select_folder():
+    import shutil, subprocess
     if shutil.which("zenity"):
         result = subprocess.run(["zenity", "--file-selection", "--directory", "--title=LCR Research Hub: escolher pasta"], capture_output=True, text=True)
-        if result.returncode == 0 and result.stdout.strip():
-            return {"path": str(Path(result.stdout.strip()).expanduser().resolve())}
+        if result.returncode == 0 and result.stdout.strip(): return {"path": str(Path(result.stdout.strip()).expanduser().resolve())}
         return {"cancelled": True}
-    raise HTTPException(status_code=501, detail="Seletor nativo indisponível. Instale o pacote zenity.")
+    raise HTTPException(501, "Instale o Zenity para usar o seletor nativo.")
 
 if DIST.exists():
-    # Keep both routes during the transition so an older local dist cannot break.
     app.mount("/LCR-ResearchHub", StaticFiles(directory=DIST, html=True), name="legacy-frontend")
     app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
-else:
-    @app.get("/")
-    def missing_build():
-        return {"message": "Execute bash code/scripts/setup.sh."}
