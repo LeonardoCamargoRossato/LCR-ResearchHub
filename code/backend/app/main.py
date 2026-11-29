@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
-app = FastAPI(title="LCR Research Hub Local API", version="1.1.0")
+app = FastAPI(title="LCR Research Hub Local API", version="1.1.1")
 
 @app.get("/api/health")
 def health():
@@ -22,6 +22,8 @@ def select_folder():
     raise HTTPException(status_code=501, detail="Seletor nativo indisponível. Instale o pacote zenity.")
 
 if DIST.exists():
+    # Keep both routes during the transition so an older local dist cannot break.
+    app.mount("/LCR-ResearchHub", StaticFiles(directory=DIST, html=True), name="legacy-frontend")
     app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")
 else:
     @app.get("/")
