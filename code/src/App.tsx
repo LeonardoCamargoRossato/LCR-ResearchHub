@@ -14,14 +14,14 @@ export default function App() {
   const [history, setHistory] = useState<ResearchDraft[]>(() => JSON.parse(localStorage.getItem('lcr-research-history') || '[]'));
   const [modal, setModal] = useState(false);
   const [saved, setSaved] = useState(false);
-  const queries = useMemo(() => buildQueries(draft.expression || draft.keywords.map(k => \`"\\${k}"\`).join(' AND ')), [draft.expression, draft.keywords]);
+  const queries = useMemo(() => buildQueries(draft.expression || draft.keywords.map(k => `"\${k}"`).join(' AND ')), [draft.expression, draft.keywords]);
   useEffect(() => { if (page === 'new') setSaved(false); }, [page]);
 
   const update = (patch: Partial<ResearchDraft>) => setDraft(d => ({...d, ...patch}));
   const goHome = () => { setPage('home'); setStep(0); };
   const start = () => { setDraft(emptyDraft()); setStep(0); setPage('new'); };
   const save = () => {
-    const ready = {...draft, name: draft.name || \`Pesquisa \${new Date().toLocaleDateString('pt-BR')}\`, queries, status:'preparada' as const};
+    const ready = {...draft, name: draft.name || `Pesquisa ${new Date().toLocaleDateString('pt-BR')}`, queries, status:'preparada' as const};
     const next = [ready, ...history.filter(x => x.id !== ready.id)];
     setHistory(next); localStorage.setItem('lcr-research-history', JSON.stringify(next)); setDraft(ready); setSaved(true); setStep(5);
   };
