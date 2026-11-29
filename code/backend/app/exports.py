@@ -235,19 +235,26 @@ def outputs(item):
 def export(research_id: UUID, options: Destination):
     with lock:
         item = load(research_id)
-        data = outputs(item)
-        if not data:
-            raise HTTPException(409, "Nenhum resultado disponível para exportar.")
         files = {}
-        for provider, rows in data.items():
-            files[NAMES[provider] + ".xlsx"] = workbook(item, provider, rows)
-            if options.csv:
-                files[NAMES[provider] + ".csv"] = csv_bytes(rows)
-            item["progress"][provider]["exported"] = len(rows)
+        if item["id"] in records:
+            for provider, rows in outputs(item).items():
+                files[NAMES[provider] + ".xlsx"] = workbook(item, provider, rows)
+                if options.csv:
+                    files[NAMES[provider] + ".csv"] = csv_bytes(rows)
+                item["progress"][provider]["exported"] = len(rows)
+        else:
+            for provider in item["sources"]:
+                for extension in (("xlsx", "csv") if options.csv else ("xlsx",)):
+                    name = NAMES[provider] + "." + extension
+                    entry = last_export(item, name)
+                    if entry:
+                        files[name] = read_export(entry)
+        if not files:
+            raise HTTPException(409, "Nenhum resultado disponível para exportar.")
         try:
             with destination(options, item) as (path, fd):
                 files["ResearchMetadata.json"] = json.dumps(
-                    {**item, "exports": [], "finishedAt": item.get("finishedAt")}, ensure_ascii=False, indent=2
+                    {**item, "exports": []}, ensure_ascii=False, indent=2
                 ).encode()
                 publish_files(fd, files)
                 for filename in files:
@@ -281,6 +288,21 @@ def generated(item, file_id):
     return Path(entry["path"])
 
 
+def last_export(item, name):
+    return next((f for f in reversed(item["exports"]) if f["name"] == name and available(f)), None)
+
+
+def read_export(entry):
+    try:
+        with os.fdopen(os.open(entry["path"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or identity(info) != entry["identity"]:
+                raise OSError()
+            return stream.read()
+    except OSError:
+        raise HTTPException(404, "Arquivo movido ou indisponível.") from None
+
+
 @router.get("/research/{research_id}/download/{provider}/{fmt}")
 def download(research_id: UUID, provider: Provider, fmt: str):
     item = load(research_id)
@@ -295,13 +317,10 @@ def download(research_id: UUID, provider: Provider, fmt: str):
             current["progress"][provider]["exported"] = len(output)
             save(current)
     else:
-        entry = next((f for f in reversed(item["exports"]) if f["name"] == name and available(f)), None)
+        entry = last_export(item, name)
         if not entry:
             raise HTTPException(404, "Arquivo indisponível.")
-        with os.fdopen(os.open(entry["path"], os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-            if identity(os.fstat(stream.fileno())) != entry["identity"]:
-                raise HTTPException(404, "Arquivo movido ou indisponível.")
-            content = stream.read()
+        content = read_export(entry)
     mime = "text/csv; charset=utf-8" if fmt == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 

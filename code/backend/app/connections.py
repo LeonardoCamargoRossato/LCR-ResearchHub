@@ -54,6 +54,7 @@ def public(provider):
         "configured": profile is not None,
         "institution": profile.institution if profile else "UFRGS",
         "mode": profile.mode if profile else "starter",
+        "allow_enrichment": profile.allow_enrichment if profile else False,
         "remembered": remembered.get(provider, False),
         **states.get(provider, {"state": "Aguardando validação" if profile else "Não configurado"}),
     }

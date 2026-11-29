@@ -159,13 +159,16 @@ def collect(client, item, provider, profile, progress, cancel, output):
                           source_collection=COLLECTION[provider], research_id=item["id"], retrieval_timestamp=now())
             if record.get("doi"):
                 record["doi_url"] = "https://doi.org/" + quote(record["doi"], safe="/")
-            if provider == "scopus" and profile.allow_enrichment and not progress.get("enrichment_unavailable"):
+            if (profile.allow_enrichment and (provider == "scopus" or profile.mode == "expanded")
+                    and not progress.get("enrichment_unavailable")):
                 progress["state"] = "Recuperando metadados adicionais"
                 save(item)
                 try:
-                    record.update({k: v for k, v in scopus.enrich(client, profile, record).items() if v is not None})
+                    extra = (scopus.enrich(client, profile, record) if provider == "scopus"
+                             else wos.enrich(client, profile, record, cancel))
+                    record.update({k: v for k, v in extra.items() if v is not None})
                 except ProviderError as error:
-                    progress["limitations"].append(f"Resumo e metadados adicionais: {error}")
+                    progress["limitations"].append(f"Metadados adicionais: {error}")
                     progress["enrichment_unavailable"] = True
                 except (ValueError, TypeError, KeyError, AttributeError):
                     progress["limitations"].append("Formato inesperado nos metadados adicionais.")
@@ -200,6 +203,8 @@ def worker(item, credentials, cancel):
                     progress["limitations"].append("Starter oferece metadados básicos. Resumos, afiliações e conteúdo das referências não são fornecidos pela busca.")
                 if provider == "scopus" and not profile.allow_enrichment:
                     progress["limitations"].append("Abstract Retrieval desativada no perfil de acesso.")
+                if provider == "wos" and profile.mode == "expanded" and not profile.allow_enrichment:
+                    progress["limitations"].append("Recuperação de referências desativada no perfil Expanded.")
                 try:
                     progress["state"] = "Cancelada" if cancel.is_set() else collect(client, item, provider, profile, progress, cancel, output)
                 except ProviderError as error:
@@ -222,6 +227,7 @@ def worker(item, credentials, cancel):
         with lock:
             if item["status"] == "executando":
                 item["status"] = "interrompida"
+            item["finishedAt"] = now()
             records[research_id] = collected
             save(item)
             jobs.pop(research_id, None)

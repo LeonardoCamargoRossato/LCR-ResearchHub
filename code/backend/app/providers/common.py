@@ -32,7 +32,7 @@ def fetch(client, url, params, headers):
             raise ValueError()
     except ValueError:
         raise ProviderError("Serviço indisponível", "Resposta inválida do provedor.") from None
-    return data, {k: v for k, v in response.headers.items() if k.startswith(("x-ratelimit-", "x-rate-limit-"))}
+    return data, {k: v for k, v in response.headers.items() if k.startswith(("x-ratelimit-", "x-rate-limit-", "x-rec-", "x-req-"))}
 
 
 def list_of(value):

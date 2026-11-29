@@ -8,7 +8,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r backend/requirements.txt
-npm install
+npm ci
 export VITE_BUILD_ID="$(git rev-parse --short HEAD 2>/dev/null || cat BUILD_ID 2>/dev/null || true)"
 npm run build
 mkdir -p data exports

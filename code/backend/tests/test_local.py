@@ -143,6 +143,12 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(self.api("GET", "/research").json()[0]["progress"]["scopus"]["exported"], 2)
         research.records.clear()
         self.assertEqual(self.api("GET", path + "/download/scopus/xlsx").status_code, 200)
+        copy = self.directory_path / "copy"
+        copy.mkdir()
+        self.assertEqual(self.api("POST", path + "/export", {
+            "folder_id": exports.authorize(copy)["id"], "subfolder": False,
+        }).status_code, 200)
+        self.assertEqual((output / "Scopus.xlsx").read_bytes(), (copy / "Scopus.xlsx").read_bytes())
         (output / "Scopus.xlsx").unlink()
         self.assertFalse(self.api("GET", path + "/exports").json()[0]["available"])
 
@@ -163,6 +169,24 @@ class LocalTests(unittest.TestCase):
         folder.mkdir()
         with self.assertRaises(OSError), exports.destination(exports.Destination(folder_id=key), {}):
             self.fail("Replacement folder accepted")
+
+    def test_expanded_fields_and_quota(self):
+        record = {"UID": "WOS:SYNTHETIC", "dynamic_data": {
+            "citation_related": {"tc_list": {"silo_tc": [
+                {"coll_id": "WOK", "local_count": 20}, {"coll_id": "WOS", "local_count": 7},
+            ]}},
+        }}
+        profile = connections.Profile(api_key="synthetic", mode="expanded")
+        def response(request):
+            self.assertEqual(request.url.path, "/api/wos")
+            self.assertEqual(request.url.params["firstRecord"], "51")
+            return httpx.Response(200, headers={"X-REC-AmtPerYear-Remaining": "100"},
+                json={"QueryResult": {"RecordsFound": 51}, "Data": {"Records": {"records": {"REC": [record]}}}})
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            total, batch, _, quota = wos.page(client, profile, "TS=(fixture)", 50, 50)
+        self.assertEqual(total, 51)
+        self.assertEqual(wos.normalize(batch[0])["citation_count"], 7)
+        self.assertEqual(quota["x-rec-amtperyear-remaining"], "100")
 
     def test_long_text_round_trip(self):
         item = research.Research(name="Fixture", question="Test", sources=["wos"]).model_dump()

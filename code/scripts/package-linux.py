@@ -25,7 +25,7 @@ def main():
         for directory in DIRECTORIES:
             for file in sorted((ROOT / directory).rglob("*")):
                 if file.is_file() and file.suffix in {".py", ".sh", ".ts", ".tsx", ".css"}:
-                    if not file.name.endswith(".test.ts"):
+                    if not file.name.endswith((".test.ts", ".test.tsx")):
                         archive.write(file, NAME + "/" + file.relative_to(ROOT).as_posix())
         archive.writestr(NAME + "/code/BUILD_ID", args.build + "\n")
 

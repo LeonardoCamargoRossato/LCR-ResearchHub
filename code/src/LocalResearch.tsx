@@ -5,9 +5,9 @@ import type { ResearchDraft, SourceKey } from './types/research';
 
 const names = { scopus: 'Scopus', wos: 'Web of Science' };
 const fileNames = { scopus: 'Scopus', wos: 'WebOfScience' };
-type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; message?: string };
+type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; allow_enrichment?: boolean; message?: string };
 type Connections = Record<SourceKey, Connection>;
-type Progress = { state: string; found: number | null; requested: number | null; target?: number; recovered: number;
+type Progress = { state: string; found: number | null; requested: number | null; target?: number; quota?: Record<string, string>; recovered: number;
   exported: number; query: string; collection: string; limitations: string[]; unavailable?: string[]; startedAt?: string; finishedAt?: string };
 export type Run = ResearchDraft & { progress: Partial<Record<SourceKey, Progress>>; exports: ExportFile[] };
 type ExportFile = { id: string; name: string; path: string; available?: boolean };
@@ -35,7 +35,7 @@ function ProviderSettings({health, provider, initial}: {health: Health; provider
   const [institution, setInstitution] = useState(initial.institution);
   const [mode, setMode] = useState(initial.mode);
   const [remember, setRemember] = useState(initial.remembered);
-  const [enrich, setEnrich] = useState(false);
+  const [enrich, setEnrich] = useState(initial.allow_enrichment || false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
   const path = '/connections/' + provider;
@@ -87,6 +87,8 @@ function ProviderSettings({health, provider, initial}: {health: Health; provider
     </> : <label>Modalidade<select value={mode} onChange={e => setMode(e.target.value)}>
       <option value="starter">Web of Science Starter API</option><option value="expanded">Web of Science Expanded API</option>
     </select></label>}
+    {provider === 'wos' && mode === 'expanded' && <label className="check"><input type="checkbox" checked={enrich}
+      onChange={e => setEnrich(e.target.checked)}/> Minha licença autoriza recuperação e retenção de referências pelo Expanded.</label>}
     <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Lembrar credenciais neste computador</label>
     <div className="actions">
       <a href={provider === 'scopus' ? 'https://dev.elsevier.com/' : 'https://developer.clarivate.com/'} target="_blank" rel="noreferrer">Obter API Key</a>
@@ -212,6 +214,8 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         <h3>{names[provider]}</h3><p role="status">{p.state} · {elapsed} s · {p.collection}</p>
         <pre>{p.query}</pre>
         <p>Encontrados {p.found ?? '—'} · Solicitados {p.requested ?? '—'} · Recuperados {p.recovered} · Restantes {p.target == null ? '—' : Math.max(0, p.target - p.recovered)} · Exportados {p.exported}</p>
+        {p.quota && Object.keys(p.quota).length > 0 && <details><summary>Quota informada pelo provedor</summary>
+          <ul>{Object.entries(p.quota).map(([key, value]) => <li key={key}>{key} {value}</li>)}</ul></details>}
         {p.limitations.map((message, index) => <p key={index}>{message}</p>)}
         {!!p.unavailable?.length && <details><summary>Campos indisponíveis</summary>{p.unavailable.join(', ')}</details>}
         {complete && (p.recovered > 0 || p.state === 'Concluída' || workbook) && <div className="actions">
