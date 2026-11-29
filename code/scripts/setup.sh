@@ -9,6 +9,6 @@ python3 -m venv .venv
 python -m pip install --upgrade pip
 python -m pip install -r backend/requirements.txt
 npm install
-npm run build
+VITE_BASE=/ npm run build
 mkdir -p data exports
 echo "Configuração concluída. Execute: bash code/scripts/start.sh"
