@@ -36,3 +36,22 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r backend/requirements.txt
       - run: python -m unittest discover -s backend/tests -v
+      - name: Verificar o runtime HTTP em loopback
+        shell: bash
+        run: |
+          python -m venv --system-site-packages .venv
+          mkdir -p dist
+          printf '<title>LCR Research Hub CI</title>\n' > dist/index.html
+          bash scripts/start.sh > runtime-ci.log 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..20}; do
+            if grep -q 'disponível em http://127.0.0.1:8765' runtime-ci.log; then break; fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then cat runtime-ci.log; exit 1; fi
+            sleep 1
+          done
+          grep -q 'disponível em http://127.0.0.1:8765' runtime-ci.log
+          curl -fsS http://127.0.0.1:8765/ | grep -q 'LCR Research Hub CI'
+          curl -fsS http://127.0.0.1:8765/api/health |
+            python -c 'import json, sys; h=json.load(sys.stdin); assert h["version"]=="1.2.0" and h["runtime"]=="local"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8765/api/connections)" = 403
