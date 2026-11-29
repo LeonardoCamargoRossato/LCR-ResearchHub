@@ -6,3 +6,6 @@ code/exports/
 .env
 __pycache__/
 *.pyc
+
+code/tsconfig.tsbuildinfo
+*.sqlite3

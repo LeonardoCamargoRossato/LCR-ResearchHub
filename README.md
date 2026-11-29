@@ -1,14 +1,10 @@
-# LCR Research Hub
+# LCR Research Hub V1.2
 
-Aplicação local para preparar pesquisas cienciométricas, consultar bases científicas autorizadas e exportar os resultados.
+Aplicação local para preparar pesquisas cienciométricas, consultar Scopus e Web of Science com acesso autorizado e exportar arquivos Excel e CSV.
 
-## Rodar localmente
+```bash
+bash code/scripts/setup.sh
+bash code/scripts/start.sh
+```
 
-1. Baixe o ZIP pelo botão **Baixar arquivo para rodar localmente** no site.
-2. Execute `bash code/scripts/setup.sh`.
-3. Execute `bash code/scripts/start.sh`.
-4. Abra `http://127.0.0.1:8765`.
-
-O frontend publicado no GitHub Pages é a página de apresentação e distribuição. A operação local não depende do GitHub Pages.
-
-Documentação: [execução local](documentation/installation/LOCAL-RUNTIME.md).
+Abra http://127.0.0.1:8765. O website público permite preparar pesquisas e baixar o ZIP versionado. Consulte o [tutorial de instalação](documentation/installation/LOCAL-RUNTIME.md) e o [guia de credenciais](documentation/integrations/README.md).
