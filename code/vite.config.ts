@@ -1,3 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-export default defineConfig({ base: '/LCR-ResearchHub/', plugins: [react()] });
+
+export default defineConfig({
+  base: process.env.VITE_BASE || '/LCR-ResearchHub/',
+  plugins: [react()]
+});
