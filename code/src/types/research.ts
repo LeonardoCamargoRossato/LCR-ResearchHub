@@ -7,6 +7,7 @@ export type ResearchDraft = {
   keywords: string[];
   expression: string;
   genericExpression?: string;
+  equations?: {id: string; name: string; expression: string}[];
   scopusQuery?: string;
   webOfScienceQuery?: string;
   methodology: 'cienciometrica';
