@@ -15,3 +15,5 @@ Verificação local:
 - A publicação Pages, a verificação em Linux Mint com Zenity e chaveiro e a validação com o Builder online dependem da integração e revisão.
 
 Veja [inventário, contrato e segurança](../integrations/MULTIBASE.md) e [decisão de arquitetura](../decision-archive/ADR-004-local-multibase.md).
+
+A colagem de listas na etapa Palavras-chave cria uma tag por termo separado por linha, vírgula, ponto e vírgula ou tabulação. O teste React cobre listas com marcadores, termos compostos e duplicatas.

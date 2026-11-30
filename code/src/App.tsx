@@ -95,7 +95,9 @@ export default function App() {
     }
   }
   const toggleSource = (source: SourceKey) => update({sources: draft.sources.includes(source) ? draft.sources.filter(s => s !== source) : [...draft.sources, source]});
-  const addKeyword = (value: string) => { const k=value.trim(); if(k && !draft.keywords.includes(k)) update({keywords:[...draft.keywords,k]}); };
+  const addKeyword = (value: string) => setDraft(current => ({
+    ...current, keywords: [...new Set([...current.keywords, ...splitKeywords(value)])],
+  }));
   return <div className="app">
     <header><button className="menu-button" aria-label="Abrir menu" onClick={()=>setMenu(!menu)}>⋮</button><span className="brand" onClick={goHome}>LCR Research Hub</span></header>
     {menu && <><button className="scrim" aria-label="Fechar menu" onClick={()=>setMenu(false)} /><nav className="side-menu">
@@ -145,5 +147,41 @@ function ResearchFlow({providers,step,setStep,draft,update,queries,modal,setModa
  {step===5&&<div className="flow">{finalStep}<button className="secondary" onClick={()=>setStep(4)}>Voltar</button></div>}
  </section>
 }
-function KeywordEditor({keywords,addKeyword,update}:{keywords:string[];addKeyword:(v:string)=>void;update:(p:Partial<ResearchDraft>)=>void}) { const [value,setValue]=useState(''); return <div><div className="tags">{keywords.map(k=><button key={k} className="tag" onClick={()=>update({keywords:keywords.filter(x=>x!==k)})}>{k} ×</button>)}</div><div className="tag-input"><input value={value} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){addKeyword(value);setValue('')}}} placeholder="Digite uma palavra-chave e pressione Enter"/><button className="secondary" onClick={()=>{addKeyword(value);setValue('')}}>Adicionar</button></div>{keywords.length===0&&<button className="sample" onClick={()=>update({keywords:demoKeywords})}>Usar exemplo</button>}</div> }
+function splitKeywords(value: string) {
+  return value.split(/[,;\r\n\t]+/)
+    .map(term => term.trim().replace(/^(?:[-*•]+|\d+[.)])\s+/, '').trim())
+    .filter(Boolean);
+}
+
+function KeywordEditor({keywords,addKeyword,update}: {
+  keywords: string[];
+  addKeyword: (value: string) => void;
+  update: (patch: Partial<ResearchDraft>) => void;
+}) {
+  const [value,setValue] = useState('');
+  function add() {
+    addKeyword(value);
+    setValue('');
+  }
+  return <div>
+    <div className="tags">{keywords.map(k => <button key={k} className="tag"
+      onClick={() => update({keywords: keywords.filter(x => x !== k)})}>{k} ×</button>)}</div>
+    <div className="tag-input">
+      <input value={value} onChange={event => setValue(event.target.value)} onPaste={event => {
+        const text = event.clipboardData.getData('text/plain');
+        if (!/[,;\r\n\t]/.test(text)) return;
+        event.preventDefault();
+        addKeyword(text);
+      }} onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          add();
+        }
+      }} aria-label="Palavras-chave" placeholder="Cole uma lista ou digite uma palavra-chave"/>
+      <button className="secondary" onClick={add}>Adicionar</button>
+    </div>
+    <p className="muted">Separe os termos por vírgulas, ponto e vírgula ou quebras de linha.</p>
+    {keywords.length === 0 && <button className="sample" onClick={() => update({keywords: demoKeywords})}>Usar exemplo</button>}
+  </div>;
+}
 function SourceChoice({label,active=false,disabled=false,onClick}:{label:string;active?:boolean;disabled?:boolean;onClick?:()=>void}) { return <button className={`choice source ${active?'selected':''} ${disabled?'disabled':''}`} disabled={disabled} onClick={onClick}><span className={`checkbox ${active?'checked':''}`}>{active?'✓':''}</span><strong>{label}</strong>{disabled&&<small>Em breve</small>}</button> }

@@ -43,7 +43,16 @@ describe('fluxo local', () => {
       await click('Voltar à pesquisa');
       await click('Continuar');
       await click('Continuar');
-      await click('Usar exemplo');
+      await act(async () => {
+        const paste = new Event('paste', {bubbles: true, cancelable: true});
+        Object.defineProperty(paste, 'clipboardData', {
+          value: {getData: () => '1. Quantum Computing\n• Quantum Sensing; Operational Excellence, Quantum Computing'},
+        });
+        node.querySelector('[aria-label="Palavras-chave"]')!.dispatchEvent(paste);
+      });
+      expect([...node.querySelectorAll('.tag')].map(tag => tag.textContent)).toEqual([
+        'Quantum Computing ×', 'Quantum Sensing ×', 'Operational Excellence ×',
+      ]);
       await click('Continuar');
       const inputs = node.querySelectorAll('textarea');
       const wosBefore = inputs[2].value;
