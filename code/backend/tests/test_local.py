@@ -26,7 +26,6 @@ class LocalTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.directory_path = Path(self.directory.name)
         self.enterContext(patch.object(research, "DATA", self.directory_path))
-        self.enterContext(patch.object(exports, "DATA", self.directory_path))
         self.enterContext(patch.object(connections, "secure_store", return_value=None))
         self.headers = {"X-LCR-Session": self.request("GET", "/api/health").json()["session"]}
         for mapping in (connections.profiles, connections.states, connections.remembered, research.records):

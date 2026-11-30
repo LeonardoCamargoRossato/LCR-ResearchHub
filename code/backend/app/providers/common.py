@@ -1,19 +1,12 @@
 import httpx
 
-DIAGNOSTIC = {
-    "scopus": 'TITLE-ABS-KEY("naturalistic decision making")',
-    "wos": 'TS=("naturalistic decision making")',
-}
-COLLECTION = {"scopus": "Scopus", "wos": "Web of Science Core Collection (WOS)"}
-
-
 class ProviderError(Exception):
     def __init__(self, state, message):
         super().__init__(message)
         self.state = state
 
 
-def fetch(client, url, params, headers):
+def fetch_response(client, url, params, headers):
     try:
         response = client.get(url, params=params, headers=headers)
     except httpx.RequestError:
@@ -26,13 +19,20 @@ def fetch(client, url, params, headers):
     }
     if response.status_code != 200:
         raise ProviderError(*errors.get(response.status_code, ("Serviço indisponível", "Resposta HTTP inesperada.")))
+    quota = {k: v for k, v in response.headers.items()
+             if k.startswith(("x-ratelimit-", "x-rate-limit-", "x-rec-", "x-req-")) and v.isascii() and v.isdecimal()}
+    return response, quota
+
+
+def fetch(client, url, params, headers):
+    response, quota = fetch_response(client, url, params, headers)
     try:
         data = response.json()
         if not isinstance(data, dict):
             raise ValueError()
     except ValueError:
         raise ProviderError("Serviço indisponível", "Resposta inválida do provedor.") from None
-    return data, {k: v for k, v in response.headers.items() if k.startswith(("x-ratelimit-", "x-rate-limit-", "x-rec-", "x-req-"))}
+    return data, quota
 
 
 def list_of(value):

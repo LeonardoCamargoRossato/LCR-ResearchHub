@@ -1,4 +1,5 @@
-export type SourceKey = 'scopus' | 'wos';
+export type SourceKey = string;
+export type ScientificProvider = { id: SourceKey; name: string; filename: string; authentication: string; documentation: string };
 export type ResearchDraft = {
   id: string;
   name: string;
@@ -9,6 +10,9 @@ export type ResearchDraft = {
   webOfScienceQuery: string;
   methodology: 'cienciometrica';
   sources: SourceKey[];
+  overrides?: Record<SourceKey, string>;
+  project_id?: string;
+  question_id?: string;
   createdAt: string;
   status: string;
   mode?: 'test' | 'custom' | 'full';
