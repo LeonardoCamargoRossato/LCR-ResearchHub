@@ -1,0 +1,17 @@
+# Entrega Builder Codex — motor local multibases
+
+Branch `feat/local-multibase-acquisition`, com base no commit do ZIP instalado, `ed6e2f2c491a03472fb3fe71a0d4b28dc37fc70f`. A branch do protótipo do Builder online e a main divergiam dessa base. A tarefa preserva a API do runtime instalado, aceita aliases do protótipo e registra as mudanças de contrato para integração.
+
+Ambiente conferido: Python 3.12.3, FastAPI 0.115.6, Uvicorn 0.34.0, HTTPX 0.28.1, SQLite 3.45.1, React 18.3.1, TypeScript 5.9.3 e Vite 6.4.6. Sem alteração de dependências.
+
+Verificação local:
+
+- `cd code && npm run build` e `npm test -- --maxWorkers=2 --minWorkers=1` (3 testes).
+- `cd code && .venv/bin/python -m unittest discover -s backend/tests -v` (11 testes).
+- ZIP público gerado a partir da lista permitida e validado com `python3 -m zipfile -t`.
+- Testes HTTP com MockTransport cobrem os oito provedores. O teste Cienciometria cria quatro equações, valida credenciais em lote, testa cache, executa duas equações, recupera ZIP e XLSX sem chamadas novas e repete somente a base que falhou. Outro teste executa os oito conectores simultaneamente com amostras sintéticas.
+- A instalação limpa em diretório temporário parou em `pip install`, sem acesso ao índice para baixar FastAPI. A suíte usou o ambiente já instalado. O ambiente também falhou ao resolver os hosts públicos de Crossref e arXiv. Sem validação ao vivo ou verificação de licença institucional.
+- O runtime lançou o Uvicorn na porta 8765. O contrato de saúde e a autorização foram exercitados por transporte ASGI.
+- A publicação Pages, a verificação em Linux Mint com Zenity e chaveiro e a validação com o Builder online dependem da integração e revisão.
+
+Veja [inventário, contrato e segurança](../integrations/MULTIBASE.md) e [decisão de arquitetura](../decision-archive/ADR-004-local-multibase.md).

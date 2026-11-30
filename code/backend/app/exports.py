@@ -1,5 +1,9 @@
 import csv
 import io
+import gzip
+import hashlib
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
 import json
 import os
 import re
@@ -18,7 +22,9 @@ from openpyxl.utils import get_column_letter
 from pydantic import BaseModel
 
 from .connections import Provider
-from .research import DATA, load, lock, records, save
+from . import research
+from .research import load, lock, records, save
+from .providers.registry import NAMES, PROVIDERS
 
 router = APIRouter(prefix="/api")
 FIELDS = dict(zip(
@@ -31,7 +37,11 @@ FIELDS = dict(zip(
     Países|Veículo|Tipo de documento|Áreas científicas|Idioma|Volume|Número|Páginas|ISSN|ISSN eletrônico|ISBN|
     Citações na base de origem|Referências|Financiamento|Acesso aberto|Link DOI|Link original|Horário UTC da coleta|
     Identificador da pesquisa""".replace("\n", "").split("|"), strict=True))
-NAMES = {"scopus": "Scopus", "wos": "WebOfScience"}
+COMMON_FIELDS = """provider provider_record_id doi title authors affiliations publication_year publication_date
+journal publisher abstract keywords document_type language citation_count references issn isbn url open_access
+query_id retrieval_date""".split()
+CSV_FIELDS = tuple(dict.fromkeys([*COMMON_FIELDS, *FIELDS, "provider_fields"]))
+ZIP_NAME = "Todos-os-CSVs.zip"
 DESTINATIONS = {}
 
 
@@ -113,9 +123,16 @@ def workbook(item, provider, output):
 def csv_bytes(output):
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
-    writer.writerow(FIELDS)
+    writer.writerow(CSV_FIELDS)
     for record in output:
-        row = [cell_value(record.get(field)) for field in FIELDS]
+        date = record.get("publication_date")
+        common = {**record, "provider_record_id": record.get("source_record_id"),
+                  "journal": record.get("source_title"), "keywords": record.get("author_keywords") or record.get("indexed_keywords"),
+                  "publication_year": record.get("publication_year") or (date[:4] if isinstance(date, str) and date[:4].isdigit() else None),
+                  "url": record.get("source_url"), "query_id": record.get("equation_id", record.get("research_id")),
+                  "retrieval_date": record.get("retrieval_timestamp"),
+                  "provider_fields": {k: v for k, v in record.items() if k not in CSV_FIELDS and k != "equation_id"} or None}
+        row = [cell_value(common.get(field)) for field in CSV_FIELDS]
         writer.writerow("'" + value if isinstance(value, str) and (
             value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@"))
         ) else value for value in row)
@@ -162,7 +179,7 @@ def select_folder():
 @router.get("/storage/remembered-folder")
 def remembered_folder():
     try:
-        folder = json.loads((DATA / "destination.json").read_text())
+        folder = json.loads((research.DATA / "destination.json").read_text())
         path = Path(folder["path"])
         if identity(path.stat()) == folder["identity"] and path.resolve() == path:
             return authorize(path)
@@ -183,7 +200,7 @@ def destination(options, item):
         if identity(os.fstat(fd)) != expected:
             raise OSError()
         if options.remember:
-            (DATA / "destination.json").write_text(json.dumps({"path": str(parent), "identity": expected}))
+            (research.DATA / "destination.json").write_text(json.dumps({"path": str(parent), "identity": expected}))
         if options.subfolder:
             title = re.sub(r"[^\w .-]", "_", item["name"]).strip(" .")[:45] or "Pesquisa"
             name = f'{item["createdAt"][:10]} - {title} - {uuid4().hex[:8]}'
@@ -225,6 +242,12 @@ def publish_files(fd, files):
 
 def outputs(item):
     output = records.get(item["id"])
+    if output is None and item.get("artifacts"):
+        try:
+            with gzip.open(run_path(item) / "records.json.gz", "rt", encoding="utf-8") as stream:
+                output = json.load(stream)
+        except (OSError, ValueError):
+            raise HTTPException(404, "Registros locais indisponíveis.") from None
     if output is None:
         raise HTTPException(409, "Registros em memória indisponíveis. Verifique os arquivos já exportados.")
     return {p: rows for p, rows in output.items()
@@ -236,9 +259,11 @@ def export(research_id: UUID, options: Destination):
     with lock:
         item = load(research_id)
         files = {}
-        if item["id"] in records:
+        if item["id"] in records or item.get("artifacts"):
             for provider, rows in outputs(item).items():
-                files[NAMES[provider] + ".xlsx"] = workbook(item, provider, rows)
+                name = NAMES[provider] + ".xlsx"
+                existing = last_export(item, name)
+                files[name] = read_export(existing) if existing else workbook(item, provider, rows)
                 if options.csv:
                     files[NAMES[provider] + ".csv"] = csv_bytes(rows)
                 item["progress"][provider]["exported"] = len(rows)
@@ -309,7 +334,9 @@ def download(research_id: UUID, provider: Provider, fmt: str):
     if fmt not in {"xlsx", "csv"}:
         raise HTTPException(404, "Formato indisponível.")
     name = NAMES[provider] + "." + fmt
-    if item["id"] in records and provider in outputs(item):
+    if fmt == "csv" and name in item.get("artifacts", []):
+        return run_download(item, name)
+    if (item["id"] in records or item.get("artifacts")) and provider in outputs(item):
         output = outputs(item)[provider]
         content = workbook(item, provider, output) if fmt == "xlsx" else csv_bytes(output)
         with lock:
@@ -350,3 +377,145 @@ def open_file(research_id: UUID, options: OpenFile):
 @router.post("/research/{research_id}/open-folder")
 def open_folder(research_id: UUID, options: OpenFile):
     return open_desktop(generated(load(research_id), options.file_id).parent)
+
+
+def run_path(item):
+    return research.DATA / "runs" / UUID(item["id"]).hex
+
+
+def slug(label, identifier):
+    title = re.sub(r"[^\w.-]+", "-", label).strip(".-")[:60] or "Pesquisa"
+    return f"{title}-{UUID(identifier).hex}"
+
+
+def persist_run(item, collected):
+    available = {provider: rows for provider, rows in collected.items()
+                 if rows or item["progress"][provider]["state"] == "Concluída"}
+    for provider, rows in available.items():
+        item["progress"][provider]["exported"] = len(rows)
+    path = run_path(item)
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    files = {}
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".lcr-") as temporary:
+        staged = Path(temporary) / path.name
+        staged.mkdir(mode=0o700)
+        for provider, rows in available.items():
+            name = NAMES[provider] + ".csv"
+            files[name] = csv_bytes(rows)
+        zipped = io.BytesIO()
+        with ZipFile(zipped, "w", ZIP_DEFLATED) as archive:
+            for name, content in files.items():
+                archive.writestr(name, content)
+        files[ZIP_NAME] = zipped.getvalue()
+        lines = ["Equação original", item["genericExpression"], ""]
+        for provider, progress in item["progress"].items():
+            lines.extend([f"{PROVIDERS[provider].name} · adaptador {progress['adapter_version']}",
+                          progress["query"], *progress["limitations"], ""])
+        files["equacoes-utilizadas.txt"] = "\n".join(lines).encode()
+        descriptors = {name: {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
+                       for name, content in files.items()}
+        manifest = {key: item.get(key) for key in ("project_id", "question_id", "equation_id", "execution_id",
+                                                  "retry_of", "version", "status", "startedAt", "finishedAt")}
+        manifest.update(original=item["genericExpression"], selected=item["sources"],
+                        consulted=[p for p, progress in item["progress"].items() if progress.get("consulted")],
+                        mode=item["mode"], requested_limit=item["limit"] if item["mode"] == "custom" else None,
+                        providers=item["progress"], files=descriptors)
+        files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
+        fd = os.open(staged, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            publish_files(fd, {**files, "records.json.gz": gzip.compress(json.dumps(available, ensure_ascii=False).encode())})
+        finally:
+            os.close(fd)
+        os.rename(staged, path)
+    item["artifacts"] = list(files)
+
+
+def run_download(item, name):
+    if name not in item.get("artifacts", []):
+        raise HTTPException(404, "Arquivo indisponível.")
+    mime = {".csv": "text/csv; charset=utf-8", ".zip": "application/zip",
+            ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
+    try:
+        content = (run_path(item) / name).read_bytes()
+    except OSError:
+        raise HTTPException(404, "Arquivo indisponível.") from None
+    return Response(content, media_type=mime[Path(name).suffix],
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/research/{research_id}/artifacts/{name}")
+def artifact(research_id: UUID, name: str):
+    return run_download(load(research_id), name)
+
+
+@router.post("/research/{research_id}/save-run")
+def save_run(research_id: UUID, options: Destination):
+    with lock:
+        item = load(research_id)
+        choice = DESTINATIONS.get(str(options.folder_id))
+        if not choice:
+            raise HTTPException(409, "Escolha a pasta novamente.")
+        parent, expected = choice
+        item["destination"] = {"path": str(parent), "identity": expected}
+        if not item.get("artifacts"):
+            raise HTTPException(409, "Aguarde o término da execução.")
+        try:
+            save_run_to_destination(item)
+            if options.remember:
+                (research.DATA / "destination.json").write_text(json.dumps(item["destination"]))
+        except OSError:
+            raise HTTPException(409, "Pasta indisponível ou execução já salva.") from None
+        item.pop("storage_error", None)
+        save(item)
+        return item
+
+
+def save_run_to_destination(item):
+    choice = item["destination"]
+    parent = Path(choice["path"])
+    names = []
+    if item.get("project_id"):
+        names.extend([slug(item["project_name"], item["project_id"]),
+                      slug(item["question_name"], item["question_id"])])
+    names.extend([slug(item["name"], item.get("equation_id", item["id"])), f"Execucao-{UUID(item['id']).hex}"])
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(parent, flags)
+    staging = None
+    try:
+        if identity(os.fstat(fd)) != choice["identity"]:
+            raise OSError("Pasta substituída.")
+        for name in names[:-1]:
+            try:
+                os.mkdir(name, mode=0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = os.open(name, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            parent /= name
+        try:
+            os.stat(names[-1], dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise FileExistsError()
+        staging = ".lcr-" + uuid4().hex
+        os.mkdir(staging, mode=0o700, dir_fd=fd)
+        child = os.open(staging, flags, dir_fd=fd)
+        try:
+            files = {name: (run_path(item) / name).read_bytes() for name in item["artifacts"]}
+            publish_files(child, files)
+            entries = [{"name": name, "path": str(parent / names[-1] / name), "id": str(uuid4()),
+                        "identity": identity(os.stat(name, dir_fd=child, follow_symlinks=False))} for name in files]
+            os.rename(staging, names[-1], src_dir_fd=fd, dst_dir_fd=fd)
+            staging = None
+            item["exports"].extend(entries)
+        finally:
+            if staging:
+                for name in os.listdir(child):
+                    os.unlink(name, dir_fd=child)
+            os.close(child)
+    finally:
+        if staging:
+            os.rmdir(staging, dir_fd=fd)
+        os.close(fd)

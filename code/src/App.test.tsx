@@ -17,7 +17,12 @@ afterEach(() => vi.unstubAllGlobals());
 describe('fluxo local', () => {
   it('reconhece o backend, abre configurações e mantém equações independentes', async () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
-      const payload = path.endsWith('/health') ? health : connections;
+      const providers = [
+        {id:'scopus', name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
+        {id:'wos', name:'Web of Science', filename:'WebOfScience', authentication:'key'},
+        {id:'arxiv', name:'arXiv', filename:'arXiv', authentication:'none'},
+      ];
+      const payload = path.endsWith('/health') ? health : path.endsWith('/providers') ? {providers} : path.endsWith('/projects') ? [] : connections;
       return new Response(JSON.stringify(payload));
     }));
     const node = document.createElement('div');
@@ -49,6 +54,7 @@ describe('fluxo local', () => {
       expect(inputs[1].value).toBe('TITLE-ABS-KEY(test)');
       expect(inputs[2].value).toBe(wosBefore);
       await click('Confirmar equações');
+      expect(node.textContent).toContain('arXiv');
       await click('Continuar');
       expect(node.textContent).toContain('Teste de integração');
       expect(node.textContent).toContain('Configurar acesso');

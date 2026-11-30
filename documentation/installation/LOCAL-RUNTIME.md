@@ -18,3 +18,7 @@ Abra **Configurações de acesso**, escolha o perfil, insira a chave e teste a c
 Extraia cada versão em uma nova pasta e rode os scripts nessa pasta. Preserve as planilhas nas pastas onde foram salvas. O histórico V1.2 fica em `${XDG_DATA_HOME:-$HOME/.local/share}/lcr-research-hub/history.sqlite3`. O histórico público continua armazenado na origem do website. Abra uma pesquisa no website, baixe o JSON e use **Importar pesquisa preparada** no histórico da aplicação local. Formatos antigos com `expression` e `queries` são aceitos.
 
 As credenciais permanecem no chaveiro do sistema somente quando essa opção foi autorizada e o chaveiro está disponível. Sem chaveiro compatível, configure novamente depois de reiniciar o backend.
+
+## Coleta multibases
+
+Nos perfis de acesso, use a validação em lote e configure individualmente as chaves concedidas. No fluxo local, escolha as bases, associe a equação a um projeto e a uma pergunta se desejar, revise a conversão ou informe a consulta nativa e confirme os direitos de retenção. Depois da coleta, use o botão de ZIP para obter todos os CSVs ou selecione uma pasta local para publicar CSVs, manifesto e texto das equações. Os resultados continuam disponíveis no histórico após encerrar o processo. Os detalhes do contrato, das permissões e do armazenamento estão no [guia multibases](../integrations/MULTIBASE.md).
