@@ -1,5 +1,8 @@
 # LCR Research Hub
 
+**[Acessar LCR Research Hub](https://leonardocamargorossato.github.io/LCR-ResearchHub/)**
+
+
 Aplicação local para preparar pesquisas cienciométricas, consultar bases científicas autorizadas e exportar os resultados.
 
 ## Rodar localmente
