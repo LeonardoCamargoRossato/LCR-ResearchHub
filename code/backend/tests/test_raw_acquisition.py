@@ -110,3 +110,53 @@ class RawAcquisition(unittest.TestCase):
         self.assertEqual(research.query_for({**item, "allow_approximate": True}, "crossref"), plan["crossref"][0])
         self.assertEqual(adapt(parse("quantum AND NOT animals"), "ieee_xplore"), ("(quantum NOT animals)", None))
         self.assertEqual(adapt(parse("quantum AND NOT animals"), "crossref")[0], "quantum")
+
+    def test_publication_plans_are_native_and_arxiv_is_separate(self):
+        from backend.app.providers.publication import plan
+        self.assertEqual(plan('scopus', True).query('TITLE(quantum)'),
+                         '(TITLE(quantum)) AND SRCTYPE(j) AND (DOCTYPE(ar) OR DOCTYPE(re))')
+        self.assertEqual(plan('springer_nature', True).query('keyword: quantum'), 'type:Journal keyword: quantum')
+        self.assertEqual(dict(plan('ieee_xplore', True).parameters), {'content_type': 'Journals'})
+        self.assertEqual(dict(plan('crossref', True).parameters), {'filter': 'type:journal-article'})
+        self.assertIn('Proceedings Paper', plan('wos', True).query('TS=(quantum)'))
+        self.assertEqual(plan('arxiv', True).describe(), [])
+        self.assertIn('pré-prints', plan('arxiv', False).limitation)
+        self.assertEqual(plan('scopus', False).query('TITLE(quantum)'), 'TITLE(quantum)')
+
+    def test_openalex_cursor_and_free_budget_guard(self):
+        from backend.app.providers import openalex
+        from backend.app.providers.common import ProviderError
+
+        profile = connections.Profile(api_key="fixture")
+        calls = []
+        prepaid = 0
+
+        def mock(request):
+            calls.append(request.url.path)
+            self.assertEqual(request.url.params["api_key"], "fixture")
+            if request.url.path == "/rate-limit":
+                return httpx.Response(200, json={"api_key": "fixture", "rate_limit": {"daily_budget_usd": 1,
+                    "daily_remaining_usd": 0.7, "prepaid_balance_usd": prepaid, "endpoint_costs_usd": {"search": 0.001}}})
+            if request.url.params["cursor"] == "second":
+                return httpx.Response(200, json={"meta":{"count":2, "next_cursor":None},
+                                                  "results":[{"title":"Second page"}]})
+            self.assertEqual(request.url.params["cursor"], "*")
+            self.assertEqual(request.url.params["filter"], openalex.JOURNALS)
+            return httpx.Response(200, headers={"x-ratelimit-remaining": "100"}, json={"meta":{"count": 2, "next_cursor":"second"},
+                "results": [{"title":"Fixture", "doi":"https://doi.org/10.5555/synthetic", "abstract_inverted_index": {"two":[1], "one":[0, 2]}}]})
+
+        with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+            total, rows, cursor, quota = openalex.page(client, profile, "(quantum AND sensing)", "*", 1,
+                                                        filters={"filter": openalex.JOURNALS})
+            self.assertEqual((total, cursor), (2, "second"))
+            self.assertEqual(openalex.normalize(rows[0])["abstract"], "one two one")
+            self.assertEqual(openalex.normalize(rows[0])["doi"], "https://doi.org/10.5555/synthetic")
+            self.assertNotIn("fixture", str(quota))
+            _, page_two, end, _ = openalex.page(client, profile, "(quantum AND sensing)", cursor, 1,
+                                                  filters={"filter": openalex.JOURNALS})
+            self.assertEqual(page_two[0]["title"], "Second page")
+            self.assertIsNone(end)
+            prepaid = 0.01
+            with self.assertRaises(ProviderError):
+                openalex.page(client, profile, "quantum", "*", 1)
+        self.assertEqual(calls, ["/rate-limit", "/works", "/rate-limit", "/works", "/rate-limit"])

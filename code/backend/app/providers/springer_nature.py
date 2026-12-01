@@ -13,7 +13,7 @@ def normalize(raw):
     urls = values(raw.get("url"), "value") or []
     return {"source_record_id": raw.get("identifier") or raw.get("doi"), "title": raw.get("title"),
             "doi": raw.get("doi"), "authors": values(raw.get("creators"), "creator"),
-            "publication_date": raw.get("publicationDate"), "source_title": raw.get("publicationName"),
+            "publication_date": raw.get("publicationDate"), "source_title": raw.get("publicationName") or raw.get("journalTitle"),
             "abstract": raw.get("abstract"), "author_keywords": raw.get("keyword"),
             "publisher": raw.get("publisher"), "document_type": raw.get("contentType"),
             "language": raw.get("language"), "issn": raw.get("issn"), "isbn": raw.get("isbn"),

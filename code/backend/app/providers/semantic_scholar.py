@@ -4,9 +4,9 @@ URL = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
 FIELDS = "paperId,externalIds,title,authors,year,publicationDate,journal,venue,abstract,publicationTypes,citationCount,referenceCount,openAccessPdf,isOpenAccess,url"
 
 
-def page(client, profile, query, offset, size):
+def page(client, profile, query, offset, size, *, filters=None):
     headers = {"x-api-key": profile.api_key.get_secret_value()} if profile else {}
-    params = {"query": query, "fields": FIELDS}
+    params = {"query": query, "fields": FIELDS, **(filters or {})}
     if offset is not None:
         params["token"] = offset
     data, quota = fetch(client, URL, params, headers)

@@ -10,3 +10,15 @@
 .app .language-picker { width: auto; margin-left: auto; }
 .provider-panel[data-outcome="success"] { background: #eef9f0; border-color: #5e9b69; }
 .provider-panel[data-outcome="limited"] { background: #fff7db; border-color: #b89335; }
+
+.database-group, .database-option { border: 1px solid #d5dce7; border-left: 4px solid var(--database-accent); border-radius: 8px; padding: .65rem .85rem; margin-block: .7rem; }
+.database-group > summary { font-weight: 700; }
+.database-group summary { cursor: pointer; }
+.database-group details { margin-block: .55rem; }
+.database-primary { --database-accent: #2563eb; }
+.database-complementary { --database-accent: #2e7d47; }
+.database-pending { --database-accent: #8490a5; background: #f5f7fa; }
+.database-option .check { margin-top: 0; }
+.database-option p { margin-block: .4rem; }
+.database-actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+.database-group > .secondary, .database-group details > .secondary { margin-block: .5rem; }

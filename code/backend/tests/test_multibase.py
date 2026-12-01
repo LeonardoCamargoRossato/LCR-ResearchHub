@@ -79,6 +79,13 @@ class Runtime(unittest.TestCase):
                     "items": [{"DOI": f"10.000/{index}", "title": [" =1, café"], "author": [{"given": "João"}]}],
                     "next-cursor": "second"}})
             if self.all_providers:
+                if provider == "api.openalex.org":
+                    if request.url.path == "/rate-limit":
+                        return httpx.Response(200, json={"rate_limit": {"daily_budget_usd": 1, "prepaid_balance_usd": 0,
+                            "daily_remaining_usd": 0.5, "endpoint_costs_usd": {"search": 0.001}}})
+                    self.assertIn("source.type:journal", request.url.params["filter"])
+                    return httpx.Response(200, json={"meta": {"count": 1}, "results": [{"id": "fixture", "title": "Mock",
+                        "abstract_inverted_index": {"metadata": [1], "Original": [0]}}]})
                 samples = {
                     "api.clarivate.com": {"metadata": {"total": 1}, "hits": [{"uid": "WOS:f", "title": "Mock"}]},
                     "ieeexploreapi.ieee.org": {"total_records": 1, "articles": [{"article_number": 1, "title": "Mock"}]},
@@ -146,7 +153,7 @@ class Runtime(unittest.TestCase):
 
     def test_end_to_end_and_history(self):
         registry = self.send("GET", "/providers").json()
-        self.assertEqual(len(registry["providers"]), 9)
+        self.assertEqual(len(registry["providers"]), 11)
         self.assertIn("/api/research/{research_id}/retry", self.send("GET", "/openapi.json").json()["paths"])
         project = self.send("POST", "/projects", {"name": "Cienciometria"}, 201).json()
         question = self.send("POST", f"/projects/{project['id']}/questions", {"name": "Pergunta central"}, 201).json()
@@ -196,12 +203,25 @@ class Runtime(unittest.TestCase):
         self.assertEqual(self.send("GET", f"/research/{first}/artifacts/Todos-os-CSVs.zip").content, zip_content)
         self.assertNotIn(b"UNEXPORTED_SECRET", (research.DATA / "history.sqlite3").read_bytes())
 
-    def test_all_nine_http_adapters(self):
+    def test_all_ten_http_adapters(self):
         self.all_providers = True
         self.denied = False
-        keys = ["scopus", "wos", "ieee_xplore", "springer_nature"]
+        keys = ["scopus", "wos", "ieee_xplore", "springer_nature", "openalex"]
         for provider in keys:
             self.send("POST", f"/connections/{provider}/configure", {"api_key": "SYNTHETIC_KEY"})
+        catalog = {item["id"]: item for item in self.send("GET", "/providers").json()["providers"]}
+        self.assertFalse(catalog["openalex"]["selectable"])
+        self.assertTrue(catalog["arxiv"]["selectable"])
+        self.assertFalse(catalog["arxiv"]["live_validated"])
+        self.assertFalse(catalog["sciencedirect"]["selectable"])
+        self.send("POST", "/research", {"name": "Blocked", "question": "Pergunta",
+                  "sources": ["openalex"], "genericExpression": "robotics"}, status=409)
+        for provider in ("openalex", "semantic_scholar", "pubmed", "europe_pmc"):
+            status = self.send("POST", f"/connections/{provider}/validate").json()
+            self.assertTrue(status["metadata_validated"], (provider, status))
+        catalog = {item["id"]: item for item in self.send("GET", "/providers").json()["providers"]}
+        self.assertTrue(catalog["openalex"]["selectable"])
+        self.assertTrue(catalog["openalex"]["live_validated"])
         identifier = self.send("POST", "/research", {"name": "Todos", "question": "Pergunta",
                                "sources": list(research.PROVIDERS), "mode": "full", "genericExpression": "robotics",
                                "authorize_retention": True}).json()["id"]
