@@ -80,3 +80,15 @@ class RawAcquisition(unittest.TestCase):
             epmc, _ = europe_pmc.references(client, None, {"source_record_id": "MED:123"}, Event())
         self.assertEqual(len(s2["references"]), 2)
         self.assertEqual(epmc["references"], [{"id": "1"}, {"id": "2"}])
+
+    def test_scopus_validation_reports_partial_access(self):
+        def mock(request):
+            if request.url.path.endswith("/search/scopus"):
+                return httpx.Response(200, json={"search-results": {"opensearch:totalResults": "1", "entry": [
+                    {"prism:doi": "10.5555/synthetic", "dc:title": "Example"}]}})
+            return httpx.Response(401)
+        profile = connections.Profile(api_key="fixture", allow_enrichment=True)
+        with patch.object(research.httpx, "Client", return_value=httpx.Client(transport=httpx.MockTransport(mock))):
+            result = research.validate("scopus", profile)
+        self.assertEqual(result["state"], "Conectado com limitações")
+        self.assertEqual(result["reasons"], ["META_ABS: Credencial recusada pelo provedor."])

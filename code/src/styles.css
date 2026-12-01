@@ -6,3 +6,7 @@
 .app .check input { width: auto; margin-top: .25rem; flex: none; }
 .app pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .app .actions { flex-wrap: wrap; }
+
+.app .language-picker { width: auto; margin-left: auto; }
+.provider-panel[data-outcome="success"] { background: #eef9f0; border-color: #5e9b69; }
+.provider-panel[data-outcome="limited"] { background: #fff7db; border-color: #b89335; }

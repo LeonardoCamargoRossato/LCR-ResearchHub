@@ -79,16 +79,18 @@ def expanded(raw):
     }
 
 
+def reference_page(client, profile, identifier, first, size):
+    data, _ = fetch(client, URL + "/api/wos/references", {
+        "databaseId": "WOS", "uniqueId": identifier, "firstRecord": first, "count": size,
+    }, headers(profile))
+    return int(data["QueryResult"]["RecordsFound"]), data.get("Data") or []
+
+
 def enrich(client, profile, record, cancel):
     references = []
     size = 50
     while not cancel.wait(1):
-        data, _ = fetch(client, URL + "/api/wos/references", {
-            "databaseId": "WOS", "uniqueId": record["source_record_id"],
-            "firstRecord": len(references) + 1, "count": size,
-        }, headers(profile))
-        batch = data.get("Data") or []
-        total = int(data["QueryResult"]["RecordsFound"])
+        total, batch = reference_page(client, profile, record["source_record_id"], len(references) + 1, size)
         if not batch and len(references) < total:
             raise ProviderError("Resposta incompleta", "A paginação de referências terminou antes do total.")
         references.extend(batch)

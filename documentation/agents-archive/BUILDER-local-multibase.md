@@ -21,3 +21,7 @@ A colagem de listas na etapa Palavras-chave cria uma tag por termo separado por 
 ## Aquisição bruta
 
 Modo de teste usa a equação do pesquisador, com teto de dez registros por base. A coleta preserva duplicatas e lacunas, habilita Scopus META_ABS por DOI no perfil autorizado, adiciona PubMed EFetch e publica relatórios de cobertura e HTTP. O diagnóstico Scopus local ficou bloqueado por DNS e indisponibilidade de credencial autorizada nesse ambiente. Veja o [contrato de aquisição bruta](../integrations/RAW-ACQUISITION.md).
+
+## Interface bilíngue
+
+A interface abre em inglês e guarda a seleção de português neste navegador. Os exemplos de identificação, palavras-chave e equações preenchem somente campos vazios. Os testes de conexão mostram sucesso em verde e acesso parcial em amarelo com os motivos do diagnóstico. O resultado descreve as operações testadas e a modalidade configurada. O formato dos dados e dos relatórios de aquisição continua compatível com a entrega anterior.
