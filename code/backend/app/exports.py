@@ -40,7 +40,7 @@ FIELDS = dict(zip(
 COMMON_FIELDS = """provider provider_record_id doi title authors affiliations publication_year publication_date
 journal publisher abstract keywords document_type language citation_count references issn isbn url open_access
 query_id retrieval_date""".split()
-CSV_FIELDS = tuple(dict.fromkeys([*COMMON_FIELDS, *FIELDS, "provider_fields"]))
+CSV_FIELDS = tuple(dict.fromkeys([*COMMON_FIELDS, *FIELDS, "abstract_origin", "record_retrieval_endpoint", "abstract_retrieval_endpoint", "metadata_provenance", "acquisition_status", "metadata_status", "missing_fields", "original_api_record", "original_api_details", "provider_fields"]))
 ZIP_NAME = "Todos-os-CSVs.zip"
 DESTINATIONS = {}
 
@@ -412,13 +412,20 @@ def persist_run(item, collected):
             lines.extend([f"{PROVIDERS[provider].name} · adaptador {progress['adapter_version']}",
                           progress["query"], *progress["limitations"], ""])
         files["equacoes-utilizadas.txt"] = "\n".join(lines).encode()
+        files["relatorio-aquisicao.json"] = json.dumps(item["progress"], ensure_ascii=False, indent=2).encode()
+        files["relatorio-tecnico.json"] = json.dumps({
+            provider: {key: progress.get(key) for key in ("state", "limitations", "technical_error", "metadata_errors", "endpoints")}
+            for provider, progress in item["progress"].items()
+        }, ensure_ascii=False, indent=2).encode()
         descriptors = {name: {"sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
                        for name, content in files.items()}
         manifest = {key: item.get(key) for key in ("project_id", "question_id", "equation_id", "execution_id",
                                                   "retry_of", "version", "status", "startedAt", "finishedAt")}
         manifest.update(original=item["genericExpression"], selected=item["sources"],
                         consulted=[p for p, progress in item["progress"].items() if progress.get("consulted")],
-                        mode=item["mode"], requested_limit=item["limit"] if item["mode"] == "custom" else None,
+                        mode=item["mode"], requested_limit={"test": 10, "custom": item["limit"]}.get(item["mode"]),
+                        preserve_raw=item.get("preserve_raw", False),
+                        retrieve_references=item.get("retrieve_references", False),
                         providers=item["progress"], files=descriptors)
         files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
         fd = os.open(staged, os.O_RDONLY | os.O_DIRECTORY)

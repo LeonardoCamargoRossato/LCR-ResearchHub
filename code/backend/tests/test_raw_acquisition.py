@@ -1,0 +1,82 @@
+import unittest
+from threading import Event
+from unittest.mock import patch
+
+import httpx
+
+from backend.app import connections, research
+from backend.app.providers import europe_pmc, semantic_scholar
+
+
+class RawAcquisition(unittest.TestCase):
+    def test_test_mode_uses_configured_equation(self):
+        self.assertEqual(research.query_for({"mode": "test", "scopusQuery": "TITLE(quantum)"}, "scopus"),
+                         "TITLE(quantum)")
+        with self.assertRaises(ValueError):
+            research.query_for({"mode": "test", "genericExpression": ""}, "arxiv")
+
+    def test_scopus_doi_detail_preserves_duplicates_and_missing_records(self):
+        rows = [{"eid": "2-s2.0-1", "prism:doi": "10.5555/synthetic", "dc:title": "Title"}] * 2 + [{"dc:title": "No ID"}]
+        calls = []
+        def mock(request):
+            calls.append(request)
+            if request.url.path.endswith("/search/scopus"):
+                return httpx.Response(200, json={"search-results": {"opensearch:totalResults": "3", "entry": rows}})
+            self.assertEqual(request.url.path, "/content/abstract/doi/10.5555/synthetic")
+            self.assertEqual(request.url.params["view"], "META_ABS")
+            return httpx.Response(200, headers={"x-ratelimit-remaining": "9"}, json={
+                "abstracts-retrieval-response": {"coredata": {"dc:description": "Original"}}})
+
+        profile = connections.Profile(api_key="synthetic", allow_enrichment=True)
+        item = {"id": "example", "mode": "test", "preserve_raw": True, "progress": {
+            "scopus": {"query": "TITLE(quantum)", "limitations": [], "recovered": 0}}}
+        with patch.object(research, "save"), patch.object(research.httpx, "Client", return_value=httpx.Client(transport=httpx.MockTransport(mock))):
+            output = research.collect_provider(item, "scopus", profile, Event())
+        self.assertEqual(len(output), 3)
+        self.assertEqual(calls[0].url.params["query"], "TITLE(quantum)")
+        self.assertEqual(output[0]["abstract"], "Original")
+        self.assertEqual(output[0]["original_api_record"], rows[0])
+        self.assertEqual(output[2]["metadata_status"], "missing_identifier")
+        stats = item["progress"]["scopus"]["acquisition"]
+        self.assertEqual(stats["abstract_same_provider_detail"], 2)
+        self.assertEqual(stats["abstract_missing"], 1)
+        self.assertEqual(stats["without_doi"], 1)
+        audit = item["progress"]["scopus"]["endpoints"]
+        self.assertIn("https://api.elsevier.com/content/abstract/doi/{doi}?view=META_ABS", audit)
+        self.assertNotIn("10.5555/synthetic", str(audit))
+
+    def test_scopus_401_retains_search_records_and_stops_detail(self):
+        attempted = []
+        def mock(request):
+            if request.url.path.endswith("/search/scopus"):
+                return httpx.Response(200, json={"search-results": {"opensearch:totalResults": "2", "entry": [
+                    {"prism:doi": "10.5555/synthetic", "dc:title": "One"}, {"dc:title": "Two"}]}})
+            attempted.append(request)
+            return httpx.Response(401, json={"error": "SYNTHETIC_SECRET"})
+
+        item = {"id": "example", "mode": "test", "progress": {
+            "scopus": {"query": "TITLE(quantum)", "limitations": [], "recovered": 0}}}
+        profile = connections.Profile(api_key="SYNTHETIC_SECRET", allow_enrichment=True)
+        with patch.object(research, "save"), patch.object(research.httpx, "Client", return_value=httpx.Client(transport=httpx.MockTransport(mock))):
+            rows = research.collect_provider(item, "scopus", profile, Event())
+        progress = item["progress"]["scopus"]
+        self.assertEqual(len(attempted), 1)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(progress["state"], "Concluída")
+        self.assertEqual(progress["acquisition"]["failed_metadata_requests"], 1)
+        self.assertEqual(progress["acquisition"]["abstract_missing"], 2)
+        self.assertNotIn("SYNTHETIC_SECRET", str(progress))
+
+    def test_same_provider_reference_pagination(self):
+        def mock(request):
+            if request.url.host == "api.semanticscholar.org":
+                if request.url.params["offset"] == "0":
+                    return httpx.Response(200, json={"data": [{"citedPaper": {"title": "One"}}], "next": 1})
+                return httpx.Response(200, json={"data": [{"citedPaper": {"title": "Two"}}]})
+            page = request.url.params["page"]
+            return httpx.Response(200, json={"hitCount": 2, "referenceList": {"reference": [{"id": page}]}})
+        with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+            s2, _ = semantic_scholar.references(client, None, {"source_record_id": "fixture"}, Event())
+            epmc, _ = europe_pmc.references(client, None, {"source_record_id": "MED:123"}, Event())
+        self.assertEqual(len(s2["references"]), 2)
+        self.assertEqual(epmc["references"], [{"id": "1"}, {"id": "2"}])

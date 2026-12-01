@@ -76,7 +76,7 @@ def parse(expression):
 
 def translate(tree, provider):
     if isinstance(tree, Boolean):
-        if provider in {"semantic_scholar", "ieee_xplore", "springer_nature", "crossref"}:
+        if provider in {"semantic_scholar", "ieee_xplore", "springer_nature", "crossref", "pubmed"}:
             raise ValueError("Use uma equação nativa revisada para este provedor.")
         if tree.operator == "NOT":
             if provider in {"scopus", "arxiv"}:

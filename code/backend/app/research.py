@@ -9,6 +9,7 @@ from threading import Event, RLock, Thread
 from typing import Literal
 from uuid import UUID, uuid4
 from urllib.parse import quote
+from xml.etree import ElementTree
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -16,7 +17,7 @@ from pydantic import AliasChoices, BaseModel, Field
 
 from . import connections
 from .connections import Provider
-from .providers import scopus, wos
+from .providers import pubmed, scopus, wos
 from .providers.query import parse, translate
 from .providers.registry import ADAPTERS, COLLECTION, DIAGNOSTIC, PROVIDERS, initial_offset
 from .providers.transport import Gate, PacedClient
@@ -47,6 +48,8 @@ class Research(BaseModel):
     mode: Literal["test", "custom", "full"] = "test"
     limit: int = Field(default=10, ge=1, le=100000)
     authorize_retention: bool = False
+    preserve_raw: bool = False
+    retrieve_references: bool = False
     overrides: dict[Provider, str] = Field(default_factory=dict)
     project_id: UUID | None = None
     question_id: UUID | None = None
@@ -56,8 +59,6 @@ class Research(BaseModel):
 
 
 def query_for(item, provider):
-    if item["mode"] == "test":
-        return DIAGNOSTIC[provider]
     legacy = {"scopus": "scopusQuery", "wos": "webOfScienceQuery"}
     custom = item.get("overrides", {}).get(provider, item.get(legacy.get(provider)))
     if custom and custom.strip():
@@ -81,9 +82,9 @@ def convert(payload: Conversion):
     result = {}
     for provider in dict.fromkeys(payload.providers):
         try:
-            result[provider] = {"query": translate(tree, provider), "adapter_version": "1"}
+            result[provider] = {"query": translate(tree, provider), "adapter_version": "2"}
         except ValueError as error:
-            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "1"}
+            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "2"}
     return {"original": payload.expression, "providers": result}
 
 
@@ -175,7 +176,6 @@ connections.validator = validate
 def collect(client, item, provider, profile, progress, cancel, output):
     adapter = ADAPTERS[provider]
     query = progress["query"]
-    seen = set()
     seen_cursors = {"*"}
     use_cursor = provider == "scopus"
     maximum = 10 if item["mode"] == "test" else item["limit"] if item["mode"] == "custom" else None
@@ -215,38 +215,13 @@ def collect(client, item, provider, profile, progress, cancel, output):
             if message not in progress["limitations"]:
                 progress["limitations"].append(message)
         save(item)
-        previous_count = len(output)
         for raw in batch:
             if cancel.is_set() or (target is not None and len(output) >= target):
                 break
-            record = adapter.normalize(raw)
-            identifier = record.get("source_record_id")
-            if not identifier or identifier in seen:
-                continue
-            seen.add(identifier)
-            record.update(source_database=PROVIDERS[provider].name, provider=provider,
-                          source_collection=COLLECTION[provider], research_id=item["id"], equation_id=item.get("equation_id", item["id"]), retrieval_timestamp=now())
-            if record.get("doi"):
-                record["doi_url"] = "https://doi.org/" + quote(record["doi"], safe="/")
-            if (profile and profile.allow_enrichment and (provider == "scopus" or (provider == "wos" and profile.mode == "expanded"))
-                    and not progress.get("enrichment_unavailable")):
-                progress["state"] = "Recuperando metadados adicionais"
-                save(item)
-                try:
-                    extra = (scopus.enrich(client, profile, record) if provider == "scopus"
-                             else wos.enrich(client, profile, record, cancel))
-                    record.update({k: v for k, v in extra.items() if v is not None})
-                except ProviderError as error:
-                    progress["limitations"].append(f"Metadados adicionais: {error}")
-                    progress["enrichment_unavailable"] = True
-                except (ValueError, TypeError, KeyError, AttributeError):
-                    progress["limitations"].append("Formato inesperado nos metadados adicionais.")
-                    progress["enrichment_unavailable"] = True
+            record = acquire_record(client, item, provider, profile, progress, cancel, raw)
             output.append(record)
             progress["recovered"] = len(output)
         save(item)
-        if batch and target != 0 and len(output) == previous_count:
-            raise ProviderError("Resposta incompleta", "A página não trouxe novos identificadores.")
         if ((target is not None and len(output) >= target) or not batch or next_offset is None
                 or (next_offset == offset and provider != "crossref")):
             break
@@ -269,18 +244,140 @@ def collect(client, item, provider, profile, progress, cancel, output):
     return "Concluída"
 
 
+ACQUISITION_FIELDS = ("doi", "abstract", "title", "authors", "publication_year", "source_title",
+                      "author_keywords", "indexed_keywords", "affiliations", "citation_count", "references")
+
+
+def has_value(value):
+    return value is not None and value != [] and value != {} and (not isinstance(value, str) or bool(value.strip()))
+
+
+def original_payload(raw):
+    if isinstance(raw, ElementTree.Element):
+        return ElementTree.tostring(raw, encoding="unicode")
+    return raw
+
+
+def acquire_record(client, item, provider, profile, progress, cancel, raw):
+    adapter = ADAPTERS[provider]
+    stats = progress["acquisition"]
+    try:
+        record = adapter.normalize(raw)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+        record = {"acquisition_status": "normalization_failed"}
+        stats["normalization_failures"] += 1
+    record.setdefault("acquisition_status", "retrieved")
+    endpoint = adapter.URL
+    if provider == "scopus":
+        endpoint += "/search/scopus?view=STANDARD"
+    elif provider == "wos":
+        endpoint += "/apis/wos-starter/v1/documents" if profile.mode == "starter" else "/api/wos"
+    elif provider == "pubmed":
+        endpoint = pubmed.URL + "/efetch.fcgi"
+    record["record_retrieval_endpoint"] = endpoint
+    record.update(source_database=PROVIDERS[provider].name, provider=provider,
+                  source_collection=COLLECTION[provider], research_id=item["id"],
+                  equation_id=item.get("equation_id", item["id"]), retrieval_timestamp=now())
+    if item.get("preserve_raw"):
+        record["original_api_record"] = original_payload(raw)
+    if isinstance(record.get("doi"), str) and record["doi"]:
+        record["doi_url"] = "https://doi.org/" + quote(record["doi"], safe="/")
+    initial = has_value(record.get("abstract"))
+    if initial:
+        record["abstract_retrieval_endpoint"] = endpoint
+    scopus_allowed = provider == "scopus" and profile and profile.allow_enrichment
+    wos_allowed = provider == "wos" and profile and profile.allow_enrichment and profile.mode == "expanded"
+    references_allowed = provider in {"europe_pmc", "semantic_scholar"} and item.get("retrieve_references")
+    detail_allowed = scopus_allowed or wos_allowed or references_allowed
+    if detail_allowed and not progress.get("enrichment_unavailable") and not cancel.is_set():
+        try:
+            if scopus_allowed:
+                obtain_scopus_detail(client, profile, record, progress, item.get("preserve_raw"))
+            elif references_allowed and record.get("source_record_id"):
+                extra, detail_endpoint = adapter.references(client, profile, record, cancel)
+                merge_detail(record, extra, detail_endpoint)
+            elif wos_allowed and record.get("source_record_id"):
+                extra = wos.enrich(client, profile, record, cancel)
+                merge_detail(record, extra, wos.URL + "/api/wos/references")
+        except ProviderError as error:
+            detail_error(progress, record, error)
+            if error.status in {401, 403, 429} or error.state == "Quota excedida":
+                progress["enrichment_unavailable"] = True
+        except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+            detail_error(progress, record, ProviderError("Resposta incompleta", "Formato inesperado no detalhe."))
+    elif detail_allowed and progress.get("enrichment_unavailable"):
+        record["metadata_status"] = "endpoint_unavailable"
+    record["abstract_origin"] = "initial" if initial else "same_provider_detail" if has_value(record.get("abstract")) else "missing"
+    stats["abstract_" + record["abstract_origin"]] += 1
+    stats["with_doi" if has_value(record.get("doi")) else "without_doi"] += 1
+    record["missing_fields"] = [key for key in ACQUISITION_FIELDS if not has_value(record.get(key))]
+    date = record.get("publication_date")
+    if isinstance(date, str) and date[:4].isdigit() and "publication_year" in record["missing_fields"]:
+        record["missing_fields"].remove("publication_year")
+    return record
+
+
+def merge_detail(record, extra, endpoint):
+    provenance = record.setdefault("metadata_provenance", {})
+    for field, value in extra.items():
+        if has_value(value) and not has_value(record.get(field)):
+            record[field] = value
+            provenance[field] = endpoint
+            if field == "abstract":
+                record["abstract_retrieval_endpoint"] = endpoint
+
+
+def detail_error(progress, record, error, view=None):
+    progress["acquisition"]["failed_metadata_requests"] += 1
+    error_count = progress.setdefault("metadata_errors", {})
+    key = f"{view or 'detail'} | {error.status or 'sem HTTP'} | {error.state} | {error}"
+    error_count[key] = error_count.get(key, 0) + 1
+    record["metadata_status"] = error.state
+    message = f"Metadados adicionais: {error}"
+    if message not in progress["limitations"]:
+        progress["limitations"].append(message)
+
+
+def obtain_scopus_detail(client, profile, record, progress, preserve_raw):
+    full = profile.scopus_full and not progress.get("scopus_full_unavailable")
+    views = ([] if full and progress.get("scopus_meta_abs_unavailable") else ["META_ABS"]) + (["FULL"] if full else [])
+    for view in views:
+        try:
+            extra, endpoint, _, payload = scopus.detail(client, profile, record, view)
+        except ProviderError as error:
+            if view == "META_ABS" and full and error.status in {400, 401, 403}:
+                detail_error(progress, record, error, view)
+                progress["scopus_meta_abs_unavailable"] = True
+                continue
+            if view == "FULL" and error.status in {400, 401, 403}:
+                detail_error(progress, record, error, view)
+                progress["scopus_full_unavailable"] = True
+                return
+            raise
+        if endpoint is None:
+            record["metadata_status"] = "missing_identifier"
+            return
+        merge_detail(record, extra, endpoint + "?view=" + view)
+        if preserve_raw:
+            record.setdefault("original_api_details", {})[view] = payload
+
+
 def collect_provider(item, provider, profile, cancel):
     from .exports import FIELDS
     output = []
     progress = item["progress"][provider]
     progress["startedAt"] = now()
+    progress["endpoints"] = {}
+    progress["acquisition"] = dict.fromkeys(
+        ("abstract_initial", "abstract_same_provider_detail", "abstract_missing", "with_doi", "without_doi",
+         "failed_metadata_requests", "normalization_failures"), 0)
     missing = profile is None and PROVIDERS[provider].authentication not in {"none", "optional key"}
     if provider == "wos" and profile:
         progress["profile_mode"] = profile.mode
     if provider == "wos" and profile and profile.mode == "starter":
         progress["limitations"].append("Starter fornece metadados básicos conforme o plano.")
     if provider in {"scopus", "wos"} and profile and not profile.allow_enrichment:
-        progress["limitations"].append("Enriquecimento de metadados desativado no perfil.")
+        progress["limitations"].append("Recuperação adicional no provedor desativada no perfil.")
     try:
         if cancel.is_set():
             progress["state"] = "Cancelada"
@@ -289,12 +386,13 @@ def collect_provider(item, provider, profile, cancel):
             progress["limitations"].append("Configure as credenciais deste provedor.")
         else:
             with httpx.Client(timeout=20, trust_env=False) as client:
-                paced = PacedClient(client, PROVIDERS[provider], cancel, GATES[provider])
+                paced = PacedClient(client, PROVIDERS[provider], cancel, GATES[provider], audit=progress["endpoints"])
                 progress["consulted"] = True
                 progress["state"] = collect(paced, item, provider, profile, progress, cancel, output)
     except ProviderError as error:
         progress["state"] = error.state
         progress["limitations"].append(str(error))
+        progress["technical_error"] = {"http_status": error.status, "state": error.state, "quota": error.quota}
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
         progress["state"] = "Resposta incompleta"
         progress["limitations"].append("Formato de resposta inesperado.")
@@ -362,7 +460,7 @@ def run(research_id: UUID):
             raise HTTPException(422, str(error)) from None
         item["progress"] = {p: {"state": "Aguardando execução", "found": None, "requested": None,
                                "recovered": 0, "exported": 0, "query": queries[p],
-                               "collection": COLLECTION[p], "adapter_version": "1", "limitations": []} for p in item["sources"]}
+                               "collection": COLLECTION[p], "adapter_version": "2", "limitations": []} for p in item["sources"]}
         item.update(status="executando", startedAt=now(), execution_id=item["id"])
         save(item)
         jobs[item["id"]] = cancel

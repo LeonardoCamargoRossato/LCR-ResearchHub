@@ -86,6 +86,13 @@ class Runtime(unittest.TestCase):
                     "api.springernature.com": {"result": [{"total": "1"}], "records": [{"identifier": "sn-1", "title": "Mock"}]},
                     "www.ebi.ac.uk": {"hitCount": 1, "resultList": {"result": [{"source": "MED", "id": "1", "title": "Mock"}]}},
                 }
+                if provider == "eutils.ncbi.nlm.nih.gov":
+                    if request.url.path.endswith("esearch.fcgi"):
+                        return httpx.Response(200, json={"esearchresult": {"count": "1", "idlist": ["1"]}})
+                    return httpx.Response(200, text="""<PubmedArticleSet><PubmedArticle>
+                        <MedlineCitation><PMID>1</PMID><Article><ArticleTitle>Mock</ArticleTitle>
+                        <Abstract><AbstractText>Original PubMed abstract</AbstractText></Abstract>
+                        </Article></MedlineCitation></PubmedArticle></PubmedArticleSet>""")
                 if provider == "export.arxiv.org":
                     return httpx.Response(200, text="""<feed xmlns="http://www.w3.org/2005/Atom"
                         xmlns:os="http://a9.com/-/spec/opensearch/1.1/"><os:totalResults>1</os:totalResults>
@@ -139,7 +146,7 @@ class Runtime(unittest.TestCase):
 
     def test_end_to_end_and_history(self):
         registry = self.send("GET", "/providers").json()
-        self.assertEqual(len(registry["providers"]), 8)
+        self.assertEqual(len(registry["providers"]), 9)
         self.assertIn("/api/research/{research_id}/retry", self.send("GET", "/openapi.json").json()["paths"])
         project = self.send("POST", "/projects", {"name": "Cienciometria"}, 201).json()
         question = self.send("POST", f"/projects/{project['id']}/questions", {"name": "Pergunta central"}, 201).json()
@@ -189,7 +196,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(self.send("GET", f"/research/{first}/artifacts/Todos-os-CSVs.zip").content, zip_content)
         self.assertNotIn(b"UNEXPORTED_SECRET", (research.DATA / "history.sqlite3").read_bytes())
 
-    def test_all_eight_http_adapters(self):
+    def test_all_nine_http_adapters(self):
         self.all_providers = True
         self.denied = False
         keys = ["scopus", "wos", "ieee_xplore", "springer_nature"]
