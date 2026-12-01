@@ -26,6 +26,47 @@ class ScopusProvider:
         data = response.json()
         return {"status": "connected", "total_found": int(data.get("search-results", {}).get("opensearch:totalResults", 0))}
 
+    def retrieve_abstract(self, doi: str, view: str = "META_ABS") -> dict[str, Any]:
+        """Retrieve additional metadata from Scopus itself; never use alternate providers."""
+        url = "https://api.elsevier.com/content/abstract/doi/" + doi
+        response = httpx.get(url, headers=self._headers(), params={"view": view}, timeout=30)
+        if response.status_code in (401, 403):
+            return {"status": "credential_rejected", "http_status": response.status_code, "doi": doi, "endpoint": url, "view": view}
+        if response.status_code == 429:
+            return {"status": "quota_exceeded", "http_status": response.status_code, "doi": doi, "endpoint": url, "view": view}
+        if response.status_code == 404:
+            return {"status": "not_found", "http_status": response.status_code, "doi": doi, "endpoint": url, "view": view}
+        if response.status_code >= 500:
+            return {"status": "provider_error", "http_status": response.status_code, "doi": doi, "endpoint": url, "view": view}
+        response.raise_for_status()
+        payload = response.json() if "json" in response.headers.get("content-type", "") else {}
+        core = payload.get("abstracts-retrieval-response", payload)
+        item = core.get("item", {}) if isinstance(core, dict) else {}
+        description = core.get("coredata", {}).get("dc:description") or item.get("bibrecord", {}).get("head", {}).get("abstracts", {}).get("abstract", "")
+        return {"status": "retrieved" if description else "no_abstract", "http_status": response.status_code, "doi": doi, "endpoint": url, "view": view, "abstract": description, "raw_provider_response": payload}
+
+    def enrich_records(self, records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        stats = {"additional_requests": 0, "additional_abstracts": 0, "without_abstract": 0, "failed_metadata_requests": 0, "views_attempted": ["META_ABS"]}
+        enriched = []
+        for record in records:
+            updated = dict(record)
+            doi = updated.get("doi")
+            if doi and not updated.get("abstract"):
+                stats["additional_requests"] += 1
+                outcome = self.retrieve_abstract(doi, "META_ABS")
+                updated["abstract_retrieval_endpoint"] = outcome.get("endpoint")
+                updated["abstract_retrieval_status"] = outcome.get("status")
+                updated["abstract_retrieval_http_status"] = outcome.get("http_status")
+                if outcome.get("abstract"):
+                    updated["abstract"] = outcome["abstract"]
+                    stats["additional_abstracts"] += 1
+                elif outcome.get("status") not in {"no_abstract", "not_found"}:
+                    stats["failed_metadata_requests"] += 1
+            if not updated.get("abstract"):
+                stats["without_abstract"] += 1
+            enriched.append(updated)
+        return enriched, stats
+
     def search(self, query: str, limit: int = 10) -> ProviderResult:
         limit = max(1, min(int(limit), 200))
         response = httpx.get(self.base_url, headers=self._headers(), params={"query": query, "count": limit}, timeout=60)
@@ -42,7 +83,7 @@ class ScopusProvider:
         return {
             "source_database": "Scopus", "source_collection": "Scopus",
             "source_record_id": item.get("eid") or item.get("dc:identifier"),
-            "doi": item.get("prism:doi"), "title": item.get("dc:title"),
+            "doi": item.get("prism:doi"), "title": item.get("dc:title"), "abstract": item.get("dc:description"),
             "authors": item.get("dc:creator"), "publication_year": item.get("prism:coverDate", "")[:4],
             "source_title": item.get("prism:publicationName"), "document_type": item.get("subtypeDescription"),
             "citation_count": item.get("citedby-count"), "issn": item.get("prism:issn"),

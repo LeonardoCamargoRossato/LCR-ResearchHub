@@ -1,7 +1,7 @@
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
-import os, uuid, webbrowser
+import os, uuid, webbrowser, json, zipfile
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -110,8 +110,16 @@ def run_research(research_id: str):
         try:
             client = ScopusProvider(config["api_key"], config.get("insttoken")) if provider == "scopus" else WebOfScienceProvider(config["api_key"], config.get("api_mode", "starter"))
             query = item["scopus_query"] if provider == "scopus" else item["web_of_science_query"]
-            found = client.search(query or item["generic_expression"], item["limit"])
-            run_results[provider] = {"status":"completed","total_found":found.total_found,"records_recovered":len(found.records),"limitations":found.limitations,"records":found.records}
+            executed_query = query or item["generic_expression"]
+            found = client.search(executed_query, item["limit"])
+            records = found.records
+            acquisition = {"records_requested": item["limit"], "records_retrieved": len(records), "records_with_doi": sum(bool(r.get("doi")) for r in records), "records_without_doi": sum(not bool(r.get("doi")) for r in records), "abstracts_initial": sum(bool(r.get("abstract")) for r in records), "additional_abstracts": 0, "records_without_abstract": sum(not bool(r.get("abstract")) for r in records), "failed_metadata_requests": 0, "endpoint_used": "Scopus Search API"}
+            if provider == "scopus":
+                records, extra = client.enrich_records(records)
+                acquisition.update(extra)
+                acquisition["records_without_abstract"] = sum(not bool(r.get("abstract")) for r in records)
+                acquisition["endpoint_used"] = "Scopus Search API + Abstract Retrieval API META_ABS"
+            run_results[provider] = {"status":"completed","total_found":found.total_found,"records_recovered":len(records),"limitations":found.limitations,"executed_query":executed_query,"acquisition":acquisition,"records":records}
         except Exception as exc:
             run_results[provider] = {"status":"error","error":str(exc),"records":[]}
     item["results"] = run_results; item["status"] = "completed"
@@ -129,10 +137,27 @@ def export_research(research_id: str, payload: ExportInput):
     exported = {}
     for provider, data in item.get("results", {}).items():
         if data.get("status") != "completed": continue
-        xlsx, csv_path = export_results(target, provider, data.get("records", []), {"research_id": research_id, "question": item["question"], "generic_expression": item["generic_expression"], "executed_query": item.get(provider + "_query", ""), "total_found": data.get("total_found", 0)})
-        exported[provider] = {"xlsx": str(xlsx), "csv": str(csv_path), "records": len(data.get("records", []))}
+        xlsx, csv_path = export_results(target, provider, data.get("records", []), {"research_id": research_id, "question": item["question"], "generic_expression": item["generic_expression"], "executed_query": data.get("executed_query", ""), "total_found": data.get("total_found", 0), "acquisition": data.get("acquisition", {})})
+        exported[provider] = {"xlsx": str(xlsx), "csv": str(csv_path), "records": len(data.get("records", [])), "acquisition": data.get("acquisition", {})}
+    manifest = {"research_id": research_id, "name": item["name"], "created_at": item.get("created_at"), "exported_at": datetime.now(timezone.utc).isoformat(), "search_equations": {provider: data.get("executed_query", "") for provider, data in item.get("results", {}).items()}, "exports": exported, "policy": "raw acquisition only; no deduplication, enrichment, classification or exclusion"}
+    manifest_path = target / "manifest.json"
+    report_path = target / "acquisition-report.json"
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps({"research_id": research_id, "providers": {provider: data.get("acquisition", {}) for provider, data in item.get("results", {}).items()}}, ensure_ascii=False, indent=2), encoding="utf-8")
+    zip_path = target / f"LCR-ResearchHub-{research_id}.zip"
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in target.iterdir():
+            if path.is_file() and path != zip_path: archive.write(path, arcname=path.name)
+    exported["_package"] = {"zip": str(zip_path), "manifest": str(manifest_path), "acquisition_report": str(report_path)}
     item["exports"] = exported; save_research(item)
     return {"research_id": research_id, "folder": str(target), "exports": exported}
+
+@app.get("/api/research/{research_id}/download-zip")
+def download_zip(research_id: str):
+    item = results.get(research_id) or get_research(research_id)
+    zip_path = (item or {}).get("exports", {}).get("_package", {}).get("zip")
+    if not zip_path or not Path(zip_path).exists(): raise HTTPException(404, "Pacote ainda não exportado.")
+    return FileResponse(zip_path, filename=Path(zip_path).name, media_type="application/zip")
 
 @app.post("/api/storage/select-folder")
 def select_folder():

@@ -1,10 +1,10 @@
 from pathlib import Path
-import csv, json, re
+import csv, json
 from openpyxl import Workbook
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-FIELDS = ["source_database","source_collection","source_record_id","doi","title","authors","author_ids","orcid","publication_year","publication_date","abstract","author_keywords","indexed_keywords","keywords_plus","affiliations","institutions","countries","source_title","document_type","subject_areas","language","volume","issue","pages","issn","eissn","isbn","citation_count","references","funding","open_access","doi_url","source_url","retrieval_timestamp","research_id"]
+FIELDS = ["source_database","source_collection","source_record_id","doi","title","authors","author_ids","orcid","publication_year","publication_date","abstract","abstract_retrieval_endpoint","abstract_retrieval_status","abstract_retrieval_http_status","author_keywords","indexed_keywords","keywords_plus","affiliations","institutions","countries","source_title","document_type","subject_areas","language","volume","issue","pages","issn","eissn","isbn","citation_count","references","funding","open_access","doi_url","source_url","retrieval_timestamp","research_id"]
 
 def safe_cell(value):
     if isinstance(value, str) and value.startswith(("=", "+", "-", "@")): return "'" + value
@@ -33,7 +33,7 @@ def export_results(folder: Path, provider: str, records: list[dict], metadata: d
     for key, value in metadata.items(): method.append([key, json.dumps(value, ensure_ascii=False) if isinstance(value, (list,dict)) else value])
     dictionary = wb.create_sheet("03 - Dicionário de Dados")
     dictionary.append(["campo","descrição"])
-    for key in keys: dictionary.append([key, "Metadado científico normalizado; célula vazia quando não disponibilizado pela API."])
+    for key in keys: dictionary.append([key, "Valor original normalizado da API oficial; célula vazia quando não disponibilizado pelo provedor."])
     report = wb.create_sheet("04 - Relatório de Coleta")
     report.append(["campo","valor"]); report.append(["registros_exportados", len(records)])
     wb.save(xlsx)
