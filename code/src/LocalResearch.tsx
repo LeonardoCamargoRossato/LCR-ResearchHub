@@ -1,9 +1,10 @@
+import { useLanguage } from './lib/i18n';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { localApi, type Health } from './lib/localApi';
 import type { ResearchDraft, ScientificProvider, SourceKey } from './types/research';
 
-type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; allow_enrichment?: boolean; message?: string };
+type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; allow_enrichment?: boolean; scopus_full?: boolean; message?: string; reasons?: string[] };
 type Connections = Record<SourceKey, Connection>;
 type Progress = { state: string; found: number | null; found_estimated?: boolean; requested: number | null; target?: number; quota?: Record<string, string>; recovered: number;
   exported: number; query: string; collection: string; limitations: string[]; unavailable?: string[]; startedAt?: string; finishedAt?: string };
@@ -16,34 +17,37 @@ type Label = { id: string; name: string };
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'Operação indisponível.';
 
 export function Settings({ health, back, providers }: {health: Health; back: () => void; providers: ScientificProvider[]}) {
+  const {t} = useLanguage();
   const [data, setData] = useState<Connections>();
   const [error, setError] = useState('');
   const [validating, setValidating] = useState(false);
   useEffect(() => {
     localApi<Connections>(health, '/connections').then(setData).catch(e => setError(errorText(e)));
   }, [health]);
-  return <section className="panel"><h2>Configurações de acesso</h2>
-    <p>O login CAFe dá acesso ao portal institucional. Gere uma chave no portal da API e confirme com sua biblioteca a licença, a rede ou VPN autorizada e a necessidade de token institucional.</p>
-    {error && <p role="alert">{error}</p>}
+  return <section className="panel"><h2>{t("Configurações de acesso")}</h2>
+    <p>{t("O login CAFe dá acesso ao portal institucional. Gere uma chave no portal da API e confirme com sua biblioteca a licença, a rede ou VPN autorizada e a necessidade de token institucional.")}</p>
+    {error && <p role="alert">{t(error)}</p>}
     <button className="primary" disabled={validating || !providers.length} onClick={async () => {
       setValidating(true);
       setError('');
       try {
-        setData(await localApi(health, '/connections/batch', 'POST', {providers: providers.map(p => p.id)}));
+        setData(await localApi(health, '/connections/batch', 'POST', {providers: providers.map(p => p.id), refresh: true}));
       } catch (error) { setError(errorText(error)); }
       finally { setValidating(false); }
-    }}>{validating ? 'Validando conexões…' : 'Validar todas as conexões'}</button>
+    }}>{t(validating ? 'Validando conexões…' : 'Validar todas as conexões')}</button>
     {data && <div className="query-grid">{providers.filter(provider => data[provider.id]).map(provider =>
       <ProviderSettings key={provider.id} initial={data[provider.id]} provider={provider.id} info={provider} health={health}/>)}</div>}
-    <button className="secondary" onClick={back}>Voltar à pesquisa</button>
+    <button className="secondary" onClick={back}>{t("Voltar à pesquisa")}</button>
   </section>;
 }
 
 function ProviderSettings({health, provider, initial, info}: {health: Health; provider: SourceKey; initial: Connection; info: ScientificProvider}) {
+  const {t} = useLanguage();
   const [connection, setConnection] = useState(initial);
   const [institution, setInstitution] = useState(initial.institution);
   const [mode, setMode] = useState(initial.mode);
   const [remember, setRemember] = useState(initial.remembered);
+  const [full, setFull] = useState(initial.scopus_full || false);
   const [enrich, setEnrich] = useState(initial.allow_enrichment || false);
   const [busy, setBusy] = useState('');
   const [notice, setNotice] = useState('');
@@ -59,7 +63,7 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
       if (key) {
         const result = await localApi<Connection & {memory_only: boolean}>(health, path + '/configure', 'POST', {
           api_key: key, token: String(values?.get('token') || '').trim() || null,
-          institution, mode, remember, allow_enrichment: enrich,
+          institution, mode, remember, allow_enrichment: enrich, scopus_full: full && enrich,
         });
         setConnection(result);
         form?.reset();
@@ -67,10 +71,15 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
       } else if (kind === 'Salvando') {
         throw new Error('Informe a chave para salvar o perfil.');
       }
-      if (kind === 'Validando conexão') setConnection(await localApi(health, path + '/validate', 'POST'));
+      if (kind === 'Validando conexão') setConnection(await localApi(health, path + '/validate?refresh=true', 'POST'));
       if (kind === 'Removendo') setConnection(await localApi(health, path, 'DELETE'));
     } catch (error) {
-      setNotice(errorText(error));
+      const message = errorText(error);
+      if (kind === 'Validando conexão') {
+        setConnection(current => ({ ...current, state: 'Falha na validação', reasons: [], message }));
+      } else {
+        setNotice(message);
+      }
     } finally {
       setBusy('');
     }
@@ -82,42 +91,53 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
     void action(button?.value || 'Salvando', event.currentTarget);
   }
 
-  return <form onSubmit={submit} className="provider-panel" autoComplete="off">
+  const outcome = connection.state === 'Conectado' ? 'success' :
+    connection.state === 'Conectado com limitações' ? 'limited' : undefined;
+  const reasons = connection.reasons?.length ? connection.reasons :
+    outcome === 'limited' ? [connection.message || 'Campos dependem da licença e do plano da API.'] : [];
+  return <form onSubmit={submit} className="provider-panel" data-outcome={busy ? undefined : outcome} autoComplete="off">
     <h3>{info.name}</h3>
-    <p role="status">{busy || connection.state}{!busy && connection.message && ' · ' + connection.message}</p>
+    <div role="status">
+      <strong>{t(busy || connection.state)}</strong>
+      {!busy && reasons.length > 0 && <ul>{reasons.map(reason => <li key={reason}>{t(reason)}</li>)}</ul>}
+      {!busy && !reasons.length && connection.message && <p>{t(connection.message)}</p>}
+    </div>
     {info.authentication !== 'none' && <>
-    <label>Instituição<select value={institution} onChange={e => setInstitution(e.target.value)}>
-      <option value="UFRGS">Universidade Federal do Rio Grande do Sul — UFRGS</option>
-      <option value="ITA">Instituto Tecnológico de Aeronáutica — ITA</option>
-      <option value="outro">Outro acesso autorizado</option>
+    <label>{t("Instituição")}<select value={institution} onChange={e => setInstitution(e.target.value)}>
+      <option value="UFRGS">{t("Universidade Federal do Rio Grande do Sul — UFRGS")}</option>
+      <option value="ITA">{t("Instituto Tecnológico de Aeronáutica — ITA")}</option>
+      <option value="outro">{t("Outro acesso autorizado")}</option>
     </select></label>
-    <label>API Key<input name="api_key" type="password" autoComplete="new-password" maxLength={4096}/></label>
+    <label>{t("Chave de API")}<input name="api_key" type="password" autoComplete="new-password" maxLength={4096}/></label>
     {provider === 'scopus' ? <>
-      <label>Institutional Token, quando aplicável<input name="token" type="password" autoComplete="new-password" maxLength={4096}/></label>
-      <label className="check"><input type="checkbox" checked={enrich} onChange={e => setEnrich(e.target.checked)}/> Minha licença autoriza recuperação e retenção de resumos e referências pelo Abstract Retrieval.</label>
-    </> : provider === 'wos' && <label>Modalidade<select value={mode} onChange={e => setMode(e.target.value)}>
+      <label>{t("Institutional Token, quando aplicável")}<input name="token" type="password" autoComplete="new-password" maxLength={4096}/></label>
+      <label className="check"><input type="checkbox" checked={enrich} onChange={e => setEnrich(e.target.checked)}/> {t("Minha licença autoriza recuperação e retenção de resumos e referências pelo Abstract Retrieval.")}</label>
+      {enrich && <label className="check"><input type="checkbox" checked={full} onChange={e => setFull(e.target.checked)}/>
+        {t("Minha licença também autoriza a visão FULL do Scopus.")}</label>}
+    </> : provider === 'wos' && <label>{t("Modalidade")}<select value={mode} onChange={e => setMode(e.target.value)}>
       <option value="starter">Web of Science Starter API</option><option value="expanded">Web of Science Expanded API</option>
     </select></label>}
     {provider === 'wos' && mode === 'expanded' && <label className="check"><input type="checkbox" checked={enrich}
-      onChange={e => setEnrich(e.target.checked)}/> Minha licença autoriza recuperação e retenção de referências pelo Expanded.</label>}
-    <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Lembrar credenciais neste computador</label>
+      onChange={e => setEnrich(e.target.checked)}/> {t("Minha licença autoriza recuperação e retenção de referências pelo Expanded.")}</label>}
+    <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> {t("Lembrar credenciais neste computador")}</label>
     <div className="actions">
-      <a href={info.documentation} target="_blank" rel="noreferrer">Obter API Key</a>
-      <a href="https://www.periodicos.capes.gov.br/" target="_blank" rel="noreferrer">Acessar Portal CAPES</a>
+      <a href={info.documentation} target="_blank" rel="noreferrer">{t("Obter API Key")}</a>
+      <a href="https://www.periodicos.capes.gov.br/" target="_blank" rel="noreferrer">{t("Acessar Portal CAPES")}</a>
     </div>
     </>}
     <div className="actions">
-      <button className="primary" value="Validando conexão" disabled={!!busy}>Testar conexão</button>
-      {info.authentication !== 'none' && <><button className="secondary" value="Salvando" disabled={!!busy}>Salvar credenciais</button>
-      <button className="secondary" type="button" disabled={!!busy || !connection.configured} onClick={() => void action('Removendo')}>Remover credenciais</button></>}
+      <button className="primary" value="Validando conexão" disabled={!!busy}>{t("Testar conexão")}</button>
+      {info.authentication !== 'none' && <><button className="secondary" value="Salvando" disabled={!!busy}>{t("Salvar credenciais")}</button>
+      <button className="secondary" type="button" disabled={!!busy || !connection.configured} onClick={() => void action('Removendo')}>{t("Remover credenciais")}</button></>}
     </div>
-    {notice && <p role="alert">{notice}</p>}
+    {notice && <p role="alert">{t(notice)}</p>}
   </form>;
 }
 
 function ProjectSelection({health, scope, setScope, question}: {
   health: Health; scope: Scope; setScope: (scope: Scope) => void; question: string;
 }) {
+  const {t} = useLanguage();
   const [projects, setProjects] = useState<Label[]>([]);
   const [questions, setQuestions] = useState<Label[]>([]);
   const [name, setName] = useState('');
@@ -156,24 +176,24 @@ function ProjectSelection({health, scope, setScope, question}: {
   }
 
   return <details open={scope.project_id ? true : undefined}>
-    <summary>Organizar por projeto e pergunta</summary>
-    {error && <p role="alert">{error}</p>}
-    <label>Projeto<select value={scope.project_id || ''} disabled={busy} onChange={e => {
+    <summary>{t("Organizar por projeto e pergunta")}</summary>
+    {error && <p role="alert">{t(error)}</p>}
+    <label>{t("Projeto")}<select value={scope.project_id || ''} disabled={busy} onChange={e => {
       setQuestions([]);
       setScope({project_id: e.target.value || undefined});
     }}>
-      <option value="">Sem projeto</option>
+      <option value="">{t("Sem projeto")}</option>
       {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </select></label>
-    <label>Nome do novo projeto<input value={name} maxLength={240} onChange={e => setName(e.target.value)}/></label>
-    <button className="secondary" disabled={busy || !name.trim()} onClick={() => void create(true)}>Criar projeto</button>
+    <label>{t("Nome do novo projeto")}<input value={name} maxLength={240} onChange={e => setName(e.target.value)}/></label>
+    <button className="secondary" disabled={busy || !name.trim()} onClick={() => void create(true)}>{t("Criar projeto")}</button>
     {scope.project_id && <>
-      <label>Pergunta do projeto<select value={scope.question_id || ''} disabled={busy}
+      <label>{t("Pergunta do projeto")}<select value={scope.question_id || ''} disabled={busy}
         onChange={e => setScope({...scope, question_id: e.target.value || undefined})}>
-        <option value="">Selecione uma pergunta</option>
+        <option value="">{t("Selecione uma pergunta")}</option>
         {questions.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <button className="secondary" disabled={busy || !question.trim()} onClick={() => void create(false)}>Cadastrar a pergunta desta equação</button>
+      <button className="secondary" disabled={busy || !question.trim()} onClick={() => void create(false)}>{t("Cadastrar a pergunta desta equação")}</button>
     </>}
   </details>;
 }
@@ -182,6 +202,7 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
   providers: ScientificProvider[]; health: Health; draft: ResearchDraft; runId: string | null; setRunId: (id: string) => void;
   configure: () => void; duplicate: () => void; newResearch: () => void;
 }) {
+  const {t} = useLanguage();
   const [connection, setConnection] = useState<Connections>();
   const [run, setRun] = useState<Run>();
   const [files, setFiles] = useState<ExportFile[]>([]);
@@ -275,41 +296,41 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
   const hasResults = complete && Object.values(run.progress).some(p => p && (p.recovered > 0 || p.state === 'Concluída'));
   const firstFile = files.find(f => f.available);
   return <>
-    <h2>{run ? 'Pesquisa ' + run.status : 'Executar pesquisa'}</h2>
-    <p><strong>{draft.name || 'Pesquisa sem nome'}</strong> · Revisão cienciométrica</p><p>{draft.question}</p>
-    {error && <p role="alert">{error}</p>}
+    <h2>{run ? t('Pesquisa') + ' · ' + t(run.status) : t('Executar pesquisa')}</h2>
+    <p><strong>{draft.name || t('Pesquisa sem nome')}</strong> · {t("Revisão cienciométrica")}</p><p>{draft.question}</p>
+    {error && <p role="alert">{t(error)}</p>}
     {!runId && <>
       <ProjectSelection health={health} scope={scope} setScope={setScope} question={draft.question}/>
       <div className="actions">
-        <button className="secondary" disabled={busy} onClick={() => void perform(chooseFolder)}>Escolher pasta para a coleta</button>
-        {folder && <><span>{folder.path}</span><button className="secondary" onClick={() => setFolder(undefined)}>Remover seleção</button></>}
+        <button className="secondary" disabled={busy} onClick={() => void perform(chooseFolder)}>{t("Escolher pasta para a coleta")}</button>
+        {folder && <><span>{folder.path}</span><button className="secondary" onClick={() => setFolder(undefined)}>{t("Remover seleção")}</button></>}
       </div>
-      <label>Modo de execução<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
-        <option value="test">Teste de integração — 10 registros por base</option>
-        <option value="custom">Pesquisa personalizada</option>
-        <option value="full">Pesquisa completa — dentro dos limites autorizados</option>
+      <label>{t("Modo de execução")}<select value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
+        <option value="test">{t("Teste de integração — 10 registros por base")}</option>
+        <option value="custom">{t("Pesquisa personalizada")}</option>
+        <option value="full">{t("Pesquisa completa — dentro dos limites autorizados")}</option>
       </select></label>
-      {mode === 'custom' && <label>Limite por base<input type="number" min={1} max={100000} value={limit || ''} onChange={e => setLimit(Number(e.target.value))}/></label>}
+      {mode === 'custom' && <label>{t("Limite por base")}<input type="number" min={1} max={100000} value={limit || ''} onChange={e => setLimit(Number(e.target.value))}/></label>}
       {mode !== 'test' && draft.genericExpression.trim() && <button className="secondary" disabled={busy}
-        onClick={() => void perform(convert)}>Conferir conversão por base</button>}
+        onClick={() => void perform(convert)}>{t("Conferir conversão por base")}</button>}
       {draft.sources.map(id => {
         const legacy = id === 'scopus' ? draft.scopusQuery : id === 'wos' ? draft.webOfScienceQuery : '';
         const converted = preview[id];
-        return <div key={id}><h3>{providerInfo(id)?.name || id} · {connection?.[id]?.state || 'Consultando perfil'}</h3>
+        return <div key={id}><h3>{providerInfo(id)?.name || id} · {t(connection?.[id]?.state || 'Consultando perfil')}</h3>
           {mode !== 'test' && <>
-            <label>Equação nativa (opcional)<textarea value={overrides[id] ?? legacy}
+            <label>{t("Equação nativa (opcional)")}<textarea value={overrides[id] ?? legacy}
               onChange={event => setOverrides({...overrides, [id]: event.target.value})}/></label>
             {converted?.query && <pre>{converted.query}</pre>}
-            {converted?.limitation && !(overrides[id] ?? legacy).trim() && <p>{converted.limitation}</p>}
+            {converted?.limitation && !(overrides[id] ?? legacy).trim() && <p>{t(converted.limitation)}</p>}
           </>}
         </div>;
       })}
-      <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)}/> Confirmo que meu acesso autoriza esta coleta, a retenção local dos registros e a exportação dos campos retornados.</label>
+      <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)}/> {t("Confirmo que meu acesso autoriza esta coleta, a retenção local dos registros e a exportação dos campos retornados.")}</label>
       <div className="actions">
-        {missing && <button className="secondary" onClick={configure}>Configurar acesso</button>}
+        {missing && <button className="secondary" onClick={configure}>{t("Configurar acesso")}</button>}
         <button className="primary" disabled={busy || !authorized || (!!scope.project_id && !scope.question_id) || !draft.name.trim() || !draft.question.trim() || (mode === 'custom' && (limit < 1 || limit > 100000))}
-          onClick={() => void perform(start)}>Executar pesquisa</button>
-        {(!draft.name.trim() || !draft.question.trim()) && <span>Preencha o nome e a pergunta central na etapa Identificação.</span>}
+          onClick={() => void perform(start)}>{t("Executar pesquisa")}</button>
+        {(!draft.name.trim() || !draft.question.trim()) && <span>{t("Preencha o nome e a pergunta central na etapa Identificação.")}</span>}
       </div>
     </>}
     {run && run.sources.map(provider => {
@@ -318,48 +339,48 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
       const elapsed = p.startedAt ? Math.max(0, Math.floor(((p.finishedAt ? Date.parse(p.finishedAt) : clock) - Date.parse(p.startedAt)) / 1000)) : 0;
       const workbook = [...files].reverse().find(f => f.name === (providerInfo(provider)?.filename || provider) + '.xlsx' && f.available);
       return <article key={provider} className="provider-panel">
-        <h3>{providerInfo(provider)?.name || provider}</h3><p role="status">{p.state} · {elapsed} s · {p.collection}</p>
+        <h3>{providerInfo(provider)?.name || provider}</h3><p role="status">{t(p.state)} · {elapsed} s · {p.collection}</p>
         <pre>{p.query}</pre>
-        <p>{p.found_estimated ? 'Total estimado' : 'Encontrados'} {p.found ?? '—'} · Solicitados {p.requested ?? '—'} · Recuperados {p.recovered} · Restantes {p.target == null ? '—' : Math.max(0, p.target - p.recovered)} · Exportados {p.exported}</p>
-        {p.quota && Object.keys(p.quota).length > 0 && <details><summary>Quota informada pelo provedor</summary>
+        <p>{t(p.found_estimated ? 'Total estimado' : 'Encontrados')} {p.found ?? '—'} · {t("Solicitados")} {p.requested ?? '—'} · {t("Recuperados")} {p.recovered} · {t("Restantes")} {p.target == null ? '—' : Math.max(0, p.target - p.recovered)} · {t("Exportados")} {p.exported}</p>
+        {p.quota && Object.keys(p.quota).length > 0 && <details><summary>{t("Quota informada pelo provedor")}</summary>
           <ul>{Object.entries(p.quota).map(([key, value]) => <li key={key}>{key} {value}</li>)}</ul></details>}
-        {p.limitations.map((message, index) => <p key={index}>{message}</p>)}
-        {!!p.unavailable?.length && <details><summary>Campos indisponíveis</summary>{p.unavailable.join(', ')}</details>}
+        {p.limitations.map((message, index) => <p key={index}>{t(message)}</p>)}
+        {!!p.unavailable?.length && <details><summary>{t("Campos indisponíveis")}</summary>{p.unavailable.join(', ')}</details>}
         {complete && (p.recovered > 0 || p.state === 'Concluída' || workbook) && <div className="actions">
-          {workbook && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/open-file', 'POST', {file_id: workbook.id}); })}>Abrir planilha</button>}
-          {['xlsx','csv'].map(format => <button key={format} className="secondary" disabled={busy} onClick={() => void perform(() => download('/download/' + provider + '/' + format, (providerInfo(provider)?.filename || provider) + '.' + format))}>Baixar {format.toUpperCase()}</button>)}
+          {workbook && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/open-file', 'POST', {file_id: workbook.id}); })}>{t("Abrir planilha")}</button>}
+          {['xlsx','csv'].map(format => <button key={format} className="secondary" disabled={busy} onClick={() => void perform(() => download('/download/' + provider + '/' + format, (providerInfo(provider)?.filename || provider) + '.' + format))}>{t("Baixar")} {format.toUpperCase()}</button>)}
         </div>}
       </article>;
     })}
-    {run?.status === 'executando' && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/cancel', 'POST'); })}>Cancelar coleta</button>}
-    {run?.storage_error && <p role="alert">{run.storage_error}</p>}
+    {run?.status === 'executando' && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/cancel', 'POST'); })}>{t("Cancelar coleta")}</button>}
+    {run?.storage_error && <p role="alert">{t(run.storage_error)}</p>}
     {hasResults && <>
       {run.artifacts?.includes('Todos-os-CSVs.zip') && <button className="primary" disabled={busy}
-        onClick={() => void perform(() => download('/artifacts/Todos-os-CSVs.zip', 'Todos-os-CSVs.zip'))}>Baixar todos os CSVs (ZIP)</button>}
-      <h3>Onde você deseja salvar os resultados da pesquisa?</h3>
-      <button className="secondary" disabled={busy} onClick={() => void perform(chooseFolder)}>{firstFile ? 'Salvar cópia em outro local' : 'Escolher pasta'}</button>
+        onClick={() => void perform(() => download('/artifacts/Todos-os-CSVs.zip', 'Todos-os-CSVs.zip'))}>{t("Baixar todos os CSVs (ZIP)")}</button>}
+      <h3>{t("Onde você deseja salvar os resultados da pesquisa?")}</h3>
+      <button className="secondary" disabled={busy} onClick={() => void perform(chooseFolder)}>{t(firstFile ? 'Salvar cópia em outro local' : 'Escolher pasta')}</button>
       {folder && <><p>{folder.path}</p>
-        <label className="check"><input type="checkbox" checked={subfolder} onChange={e => setSubfolder(e.target.checked)}/> Criar subpasta para esta pesquisa</label>
-        <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> Lembrar este local para futuras pesquisas</label>
-        <label className="check"><input type="checkbox" checked={csv} onChange={e => setCsv(e.target.checked)}/> Incluir arquivos CSV</label>
+        <label className="check"><input type="checkbox" checked={subfolder} onChange={e => setSubfolder(e.target.checked)}/> {t("Criar subpasta para esta pesquisa")}</label>
+        <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> {t("Lembrar este local para futuras pesquisas")}</label>
+        <label className="check"><input type="checkbox" checked={csv} onChange={e => setCsv(e.target.checked)}/> {t("Incluir arquivos CSV")}</label>
         <button className="primary" disabled={busy} onClick={() => void perform(async () => {
           setRun(await localApi<Run>(health, path + '/export', 'POST', { folder_id: folder.id, subfolder, remember, csv }));
           setFiles(await localApi<ExportFile[]>(health, path + '/exports'));
-        })}>Salvar planilhas</button>
+        })}>{t("Salvar planilhas")}</button>
         {!!run.artifacts?.length && <button className="secondary" disabled={busy} onClick={() => void perform(async () => {
           setRun(await localApi<Run>(health, path + '/save-run', 'POST', {folder_id: folder.id, remember}));
           setFiles(await localApi<ExportFile[]>(health, path + '/exports'));
-        })}>Salvar CSVs, ZIP e manifesto</button>}</>}
+        })}>{t("Salvar CSVs, ZIP e manifesto")}</button>}</>}
     </>}
-    {files.map(file => <p key={file.id}>{file.path}{!file.available && ' · Arquivo movido ou indisponível'}</p>)}
+    {files.map(file => <p key={file.id}>{file.path}{!file.available && ' · ' + t('Arquivo movido ou indisponível')}</p>)}
     <div className="actions">
-      {firstFile && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/open-folder', 'POST', {file_id: firstFile.id}); })}>Abrir pasta dos resultados</button>}
+      {firstFile && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/open-folder', 'POST', {file_id: firstFile.id}); })}>{t("Abrir pasta dos resultados")}</button>}
       {complete && Object.values(run.progress).some(result => result?.state !== 'Concluída') && <button className="secondary" disabled={busy}
         onClick={() => void perform(async () => {
           const next = await localApi<{id: string}>(health, path + '/retry', 'POST');
           setRunId(next.id);
-        })}>Reexecutar bases pendentes</button>}
-      {complete && <><button className="secondary" onClick={duplicate}>Nova pesquisa com estas equações</button><button className="secondary" onClick={newResearch}>Nova pesquisa</button></>}
+        })}>{t("Reexecutar bases pendentes")}</button>}
+      {complete && <><button className="secondary" onClick={duplicate}>{t("Nova pesquisa com estas equações")}</button><button className="secondary" onClick={newResearch}>{t("Nova pesquisa")}</button></>}
     </div>
   </>;
 }

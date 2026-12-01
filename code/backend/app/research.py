@@ -160,9 +160,43 @@ def validate(provider, profile):
                 paced, profile, DIAGNOSTIC[provider], 0 if provider == "scopus" else initial_offset(provider), 1)
             if total < 0 or not isinstance(batch, list):
                 raise ValueError("Resposta inválida.")
-        limited = provider == "scopus" or (provider == "wos" and profile.mode == "starter")
-        return {"state": "Conectado com limitações" if limited else "Conectado",
-                "found": total, "quota": quota, "collection": COLLECTION[provider],
+            reasons = []
+            if provider == "scopus":
+                if not profile.allow_enrichment:
+                    reasons.append("A busca funcionou. A recuperação de resumos está desativada no perfil.")
+                elif not batch:
+                    reasons.append("A busca funcionou, mas não retornou um registro para testar os resumos.")
+                else:
+                    record = scopus.normalize(batch[0])
+                    views = ["META_ABS", "FULL"] if profile.scopus_full else ["META_ABS"]
+                    for view in views:
+                        try:
+                            _, endpoint, _, _ = scopus.detail(paced, profile, record, view)
+                            if endpoint is None:
+                                reasons.append("A busca funcionou, mas o registro não tem DOI nem EID utilizável.")
+                                break
+                        except ProviderError as error:
+                            reasons.append(f"{view}: {error}")
+                            if error.status in {401, 403, 429}:
+                                break
+                        except (AttributeError, KeyError, TypeError, ValueError):
+                            reasons.append(f"{view}: Formato de resposta inesperado.")
+            elif provider == "wos":
+                if profile.mode == "starter":
+                    reasons.append("Starter fornece metadados básicos conforme o plano.")
+                elif profile.allow_enrichment:
+                    identifier = batch[0].get("UID") if batch else None
+                    if identifier:
+                        try:
+                            wos.reference_page(paced, profile, identifier, 1, 1)
+                        except ProviderError as error:
+                            reasons.append(f"Referências: {error}")
+                        except (AttributeError, KeyError, TypeError, ValueError):
+                            reasons.append("Referências: Formato de resposta inesperado.")
+                    else:
+                        reasons.append("A busca Expanded funcionou. O endpoint de referências não foi testado.")
+        return {"state": "Conectado com limitações" if reasons else "Conectado",
+                "found": total, "quota": quota, "collection": COLLECTION[provider], "reasons": reasons,
                 "message": "Consulta de diagnóstico aceita. Campos dependem da licença."}
     except ProviderError as error:
         return {"state": error.state, "message": str(error)}
