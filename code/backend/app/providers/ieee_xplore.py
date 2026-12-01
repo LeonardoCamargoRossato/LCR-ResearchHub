@@ -3,9 +3,9 @@ from .common import fetch
 URL = "https://ieeexploreapi.ieee.org/api/v1/search/articles"
 
 
-def page(client, profile, query, offset, size):
+def page(client, profile, query, offset, size, *, filters=None):
     data, quota = fetch(client, URL, {"apikey": profile.api_key.get_secret_value(), "querytext": query,
-                                     "start_record": offset + 1, "max_records": size}, {})
+                                     "start_record": offset + 1, "max_records": size, **(filters or {})}, {})
     return int(data["total_records"]), data.get("articles", []), offset + size, quota
 
 

@@ -9,7 +9,8 @@ FILES = (
     "README.md", "AGENTS.md", "code/index.html", "code/package.json", "code/package-lock.json",
     "code/tsconfig.json", "code/vite.config.ts", "code/backend/requirements.txt",
     "documentation/installation/LOCAL-RUNTIME.md", "documentation/integrations/README.md",
-    "documentation/integrations/MULTIBASE.md", "documentation/integrations/RAW-ACQUISITION.md", "documentation/decision-archive/ADR-003-scientific-local-runtime.md",
+    "documentation/integrations/MULTIBASE.md", "documentation/integrations/RAW-ACQUISITION.md",
+    "documentation/integrations/PROVIDER-PRIORITIES.md", "documentation/decision-archive/ADR-003-scientific-local-runtime.md",
     "documentation/decision-archive/ADR-004-local-multibase.md", "documentation/agents-archive/BUILDER_V1_2.md",
     "documentation/agents-archive/BUILDER-local-multibase.md",
 )

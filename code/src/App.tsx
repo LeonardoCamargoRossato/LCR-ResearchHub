@@ -1,12 +1,23 @@
 import { LanguageContext, useLanguage, type Language } from './lib/i18n';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Execution, Settings, type Run } from './LocalResearch';
 import { localApi, runtimeIsLocal, type Health } from './lib/localApi';
 import type { ResearchDraft, ScientificProvider, SourceKey } from './types/research';
 
+const publicProviders: ScientificProvider[] = [
+  {id:'scopus', name:'Scopus', group:'primary', selectable:true},
+  {id:'wos', name:'Web of Science', group:'primary', selectable:true},
+  {id:'ieee_xplore', name:'IEEE Xplore', group:'primary', selectable:true},
+  {id:'springer_nature', name:'Springer Nature', group:'primary', selectable:true},
+  {id:'arxiv', name:'arXiv', group:'complementary', selectable:true},
+  {id:'crossref', name:'Crossref', group:'complementary', selectable:true},
+  ...[['OpenAlex','openalex'],['Semantic Scholar','semantic_scholar'],['PubMed','pubmed'],['Europe PMC','europe_pmc'],['ScienceDirect','sciencedirect']]
+    .map(([name,id]) => ({id, name, group:'complementary' as const, selectable:false})),
+];
+
 const demoQuestion = 'Como a inteligência artificial contribui para a tomada de decisão em ambientes organizacionais complexos?';
 const demoKeywords = ['Artificial intelligence', 'Naturalistic decision making', 'Sensemaking', 'Decision support systems'];
-const emptyDraft = (): ResearchDraft => ({ id: crypto.randomUUID(), name: '', question: '', keywords: [], genericExpression: '', scopusQuery: '', webOfScienceQuery: '', methodology: 'cienciometrica', sources: ['scopus','wos'], createdAt: new Date().toISOString(), status:'rascunho' });
+const emptyDraft = (): ResearchDraft => ({ id: crypto.randomUUID(), name: '', question: '', keywords: [], genericExpression: '', scopusQuery: '', webOfScienceQuery: '', methodology: 'cienciometrica', sources: ['scopus','wos'], journal_articles_only: true, createdAt: new Date().toISOString(), status:'rascunho' });
 
 type LegacyDraft = ResearchDraft & { expression?: string; queries?: {scopus: string; webOfScience: string} };
 function publicHistory(): ResearchDraft[] {
@@ -62,12 +73,13 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
       }).catch(() => { if (live) setRuntime('offline'); });
     return () => { live = false; };
   }, [loopback]);
-  useEffect(() => {
-    if (!health) return;
-    localApi<{providers: ScientificProvider[]}>(health, '/providers')
+  const refreshCatalog = useCallback(() => {
+    if (!health) return Promise.resolve();
+    return localApi<{providers: ScientificProvider[]}>(health, '/providers')
       .then(catalog => setProviders(catalog.providers || []))
       .catch(error => setCatalogError(error.message));
   }, [health]);
+  useEffect(() => { void refreshCatalog(); }, [refreshCatalog, page]);
   useEffect(() => {
     if (!health || page !== 'history') return;
     setHistoryError('');
@@ -101,7 +113,16 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
       setHistoryError(e instanceof Error ? e.message : 'Arquivo inválido.');
     }
   }
-  const toggleSource = (source: SourceKey) => update({sources: draft.sources.includes(source) ? draft.sources.filter(s => s !== source) : [...draft.sources, source]});
+  const catalog = health ? providers : publicProviders;
+  const selectable = new Set(catalog.filter(provider => provider.selectable).map(provider => provider.id));
+  const toggleSource = (source: SourceKey) => {
+    if (selectable.has(source)) update({sources: draft.sources.includes(source) ? draft.sources.filter(s => s !== source) : [...draft.sources, source]});
+  };
+  async function testProvider(provider: SourceKey) {
+    if (!health) return;
+    await localApi(health, '/connections/' + provider + '/validate?refresh=true', 'POST');
+    await refreshCatalog();
+  }
   const addKeyword = (value: string) => setDraft(current => ({
     ...current, keywords: [...new Set([...current.keywords, ...splitKeywords(value)])],
   }));
@@ -123,7 +144,8 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
       <button className="primary" onClick={start}>{t("Começar nova pesquisa")}</button><button className="secondary" onClick={()=>setPage('history')}>{t("Pesquisas anteriores")}</button></div>
       {runtime === 'public' && <p className="muted">{t("Prepare a pesquisa no website. Para consultar as bases e gerar planilhas, abra a aplicação local.")}</p>}</section>}
       {catalogError && <p role="alert">{t(catalogError)}</p>}
-      {page==='new' && <ResearchFlow providers={health ? providers : [{id:'scopus', name:'Scopus'}, {id:'wos', name:'Web of Science'}]} step={step} setStep={setStep} draft={draft} update={update} modal={modal} setModal={setModal} addKeyword={addKeyword} toggleSource={toggleSource} finalStep={
+      {page==='new' && <ResearchFlow providers={catalog} configure={health ? () => setPage('settings') : undefined}
+        testProvider={health ? testProvider : undefined} step={step} setStep={setStep} draft={draft} update={update} modal={modal} setModal={setModal} addKeyword={addKeyword} toggleSource={toggleSource} finalStep={
         health ? <Execution key={draft.id} providers={providers} health={health} draft={draft} runId={runId} setRunId={setRunId} configure={()=>setPage('settings')} duplicate={duplicate} newResearch={start}/> :
         runtime === 'public' ? <><h2>{t("Preparar pesquisa")}</h2>{saved && <p role="status">{t("Pesquisa salva no histórico deste navegador.")}</p>}
           <div className="actions"><button className="primary" onClick={save}>{t("Salvar pesquisa preparada")}</button>
@@ -147,7 +169,7 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
   </div>;
 }
 function Info({title,children}:{title:string;children:React.ReactNode}) { return <section className="panel narrow"><p className="eyebrow">LCR RESEARCH HUB</p><h2>{title}</h2><div className="copy">{children}</div></section> }
-function ResearchFlow({providers,step,setStep,draft,update,modal,setModal,addKeyword,toggleSource,finalStep}:{providers: Pick<ScientificProvider, "id" | "name">[];step:number;setStep:(n:number)=>void;draft:ResearchDraft;update:(p:Partial<ResearchDraft>)=>void;modal:boolean;setModal:(v:boolean)=>void;addKeyword:(v:string)=>void;toggleSource:(s:SourceKey)=>void;finalStep:React.ReactNode}) {
+function ResearchFlow({providers,configure,testProvider,step,setStep,draft,update,modal,setModal,addKeyword,toggleSource,finalStep}:{providers: ScientificProvider[];configure?:()=>void;testProvider?:(id:SourceKey)=>Promise<void>;step:number;setStep:(n:number)=>void;draft:ResearchDraft;update:(p:Partial<ResearchDraft>)=>void;modal:boolean;setModal:(v:boolean)=>void;addKeyword:(v:string)=>void;toggleSource:(s:SourceKey)=>void;finalStep:React.ReactNode}) {
  const {t} = useLanguage();
  const exampleQuery = '("naturalistic decision making" OR "sensemaking") AND ("artificial intelligence" OR "decision support")';
  const labels=['Metodologia','Identificação','Palavras-chave','Equações','Bases','Executar pesquisa'];
@@ -170,7 +192,19 @@ function ResearchFlow({providers,step,setStep,draft,update,modal,setModal,addKey
    <div className="nav-actions"><button className="secondary" onClick={()=>setStep(2)}>{t("Voltar")}</button>
      <button className="primary" disabled={!draft.genericExpression.trim()} onClick={()=>setStep(4)}>{t("Confirmar equações")}</button></div>
  </div>}
- {step===4&&<div className="flow"><h2>{t("Em quais bases científicas você deseja realizar esta pesquisa?")}</h2>{providers.map(provider => <SourceChoice key={provider.id} label={provider.name} active={draft.sources.includes(provider.id)} onClick={()=>toggleSource(provider.id)} />)}<div className="nav-actions"><button className="secondary" onClick={()=>setStep(3)}>{t("Voltar")}</button><button className="primary" disabled={!draft.sources.length} onClick={()=>setStep(5)}>{t("Continuar")}</button></div></div>}
+ {step===4&&<div className="flow">
+   <h2>{t("Em quais bases científicas você deseja realizar esta pesquisa?")}</h2>
+   <label className="check"><input type="checkbox" checked={draft.journal_articles_only !== false}
+     onChange={e=>update({journal_articles_only:e.target.checked})}/>{t("Somente artigos de periódicos")}</label>
+   <DatabaseGroups providers={providers} selected={draft.sources} toggle={toggleSource} configure={configure}
+     testProvider={testProvider} selectGroup={ids=>update({sources:[...new Set([...draft.sources,...ids])]})}/>
+   <div className="nav-actions"><button className="secondary" onClick={()=>setStep(3)}>{t("Voltar")}</button>
+     <button className="primary" disabled={!draft.sources.some(id=>providers.some(p=>p.id===id && p.selectable))}
+       onClick={()=>{update({sources:draft.sources.filter(id=>providers.some(p=>p.id===id && p.selectable))});setStep(5);}}>
+       {t("Continuar")}
+     </button>
+   </div>
+ </div>}
  {step===5&&<div className="flow">{finalStep}<button className="secondary" onClick={()=>setStep(4)}>{t("Voltar")}</button></div>}
  </section>
 }
@@ -214,4 +248,70 @@ function KeywordEditor({keywords,addKeyword,update}: {
     }}>{t("Exemplos para os campos")}</button>
   </div>;
 }
-function SourceChoice({label,active=false,disabled=false,onClick}:{label:string;active?:boolean;disabled?:boolean;onClick?:()=>void}) { const {t} = useLanguage(); return <button className={`choice source ${active?'selected':''} ${disabled?'disabled':''}`} disabled={disabled} onClick={onClick}><span className={`checkbox ${active?'checked':''}`}>{active?'✓':''}</span><strong>{label}</strong>{disabled&&<small>{t("Em breve")}</small>}</button> }
+function DatabaseGroups({providers, selected, toggle, selectGroup, configure, testProvider}: {
+  providers: ScientificProvider[]; selected: SourceKey[]; toggle: (id: SourceKey) => void;
+  selectGroup: (ids: SourceKey[]) => void; configure?: () => void; testProvider?: (id: SourceKey) => Promise<void>;
+}) {
+  const {t} = useLanguage();
+  const [testing, setTesting] = useState<SourceKey>();
+  const [errors, setErrors] = useState<Record<SourceKey,string>>({});
+  const primary = providers.filter(p=>p.group==='primary');
+  const active = providers.filter(p=>p.group==='complementary' && p.selectable);
+  const pending = providers.filter(p=>p.group==='complementary' && !p.selectable);
+
+  async function test(id: SourceKey) {
+    setErrors(current => ({...current, [id]:''}));
+    setTesting(id);
+    try { await testProvider?.(id); }
+    catch (error) { setErrors(current => ({...current, [id]: error instanceof Error ? error.message : 'Operação indisponível.'})); }
+    finally { setTesting(undefined); }
+  }
+
+  function renderList(items: ScientificProvider[], color: string) {
+    return items.map(p => <article key={p.id} className={`database-option database-${color}`}>
+      <label className="check"><input type="checkbox" disabled={!p.selectable} checked={p.selectable && selected.includes(p.id)}
+        onChange={()=>toggle(p.id)}/><strong>{p.name}</strong></label>
+      {p.implementation !== 'planned' && (p.connection_state || p.implementation) && <p>
+        {t("Conector implementado")} · {t(p.connection_state || "Aguardando validação")} · {t(p.live_validated ? "Metadados verificados" : "Metadados ainda não verificados")}
+      </p>}
+      {p.implementation === 'planned' && <p>{t("Integração futura")}</p>}
+      {p.reasons?.map(reason => <p key={reason}>{t(reason)}</p>)}
+      {p.message && !p.reasons?.length && <p>{t(p.message)}</p>}
+      {errors[p.id] && <p role="alert">{t(errors[p.id])}</p>}
+      <div className="database-actions">
+        {testProvider && p.implementation !== 'planned' && <button className="secondary" disabled={Boolean(testing)}
+          onClick={()=>void test(p.id)}>{t(testing === p.id ? "Validando conexão" : "Testar conexão")}</button>}
+        {p.documentation && <a href={p.documentation} target="_blank" rel="noreferrer">{t("Documentação da API")}</a>}
+      </div>
+      {p.metadata_capabilities && <details><summary>{t("Capacidades e quota")}</summary>
+        <p>{t("Credenciais configuradas")}: {t(p.credentials_configured ? "Sim" : p.authentication === 'none' ? "Dispensadas" : "Não")}</p>
+        {p.credentials_configured && <p>{t(p.authentication_verified ? "Autenticação verificada" : "Autenticação ainda não verificada")}</p>}
+        <p>{p.metadata_capabilities.join(', ')}</p>
+        {!!p.journal_filters?.length && <p>{p.journal_filters.join(' · ')}</p>}
+        {p.journal_limitation && <p>{t(p.journal_limitation)}</p>}
+        {!!Object.keys(p.quota || {}).length && <ul>{Object.entries(p.quota || {}).map(([key,value])=><li key={key}>{key}: {value}</li>)}</ul>}
+      </details>}
+    </article>);
+  }
+
+  return <>
+    {configure && <button className="secondary" onClick={configure}>{t("Configurar acesso")}</button>}
+    <details className="database-group database-primary" open>
+      <summary>{t("Bases científicas primárias")} ({primary.length})</summary>
+      <button className="secondary" disabled={!primary.some(p=>p.selectable)} onClick={()=>selectGroup(primary.filter(p=>p.selectable).map(p=>p.id))}>
+        {t("Selecionar todas as bases primárias")}
+      </button>
+      {renderList(primary,'primary')}
+    </details>
+    <details className="database-group database-complementary" open>
+      <summary>{t("Bases complementares")} ({active.length + pending.length})</summary>
+      <details open><summary>{t("Ativas")} ({active.length})</summary>
+        <button className="secondary" disabled={!active.length} onClick={()=>selectGroup(active.map(p=>p.id))}>
+          {t("Selecionar todas as complementares ativas")}
+        </button>
+        {renderList(active,'complementary')}
+      </details>
+      <details><summary>{t("Inativas ou pendentes")} ({pending.length})</summary>{renderList(pending,'pending')}</details>
+    </details>
+  </>;
+}

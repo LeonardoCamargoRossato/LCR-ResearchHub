@@ -3,8 +3,8 @@ from .common import fetch
 URL = "https://api.crossref.org/works"
 
 
-def page(client, profile, query, offset, size):
-    data, quota = fetch(client, URL, {"query.bibliographic": query, "cursor": offset, "rows": size}, {})
+def page(client, profile, query, offset, size, *, filters=None):
+    data, quota = fetch(client, URL, {"query.bibliographic": query, "cursor": offset, "rows": size, **(filters or {})}, {})
     message = data["message"]
     rows = message["items"]
     return int(message["total-results"]), rows, message.get("next-cursor") if rows else None, quota

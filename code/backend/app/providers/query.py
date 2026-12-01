@@ -85,7 +85,7 @@ def translate(tree, provider):
             return f"-{operand}" if provider == "semantic_scholar" else f"NOT ({operand})"
         if tree.operator == "AND" and isinstance(tree.right, Boolean) and tree.right.operator == "NOT":
             if provider != "semantic_scholar":
-                operator = "NOT" if provider == "ieee_xplore" else "AND NOT"
+                operator = "NOT" if provider in {"ieee_xplore", "openalex"} else "AND NOT"
                 return f"({translate(tree.left, provider)} {operator} {translate(tree.right.left, provider)})"
         operator = {"AND": "+", "OR": "|"}.get(tree.operator) if provider == "semantic_scholar" else tree.operator
         return f"({translate(tree.left, provider)} {operator} {translate(tree.right, provider)})"
@@ -94,6 +94,7 @@ def translate(tree, provider):
         "wos": {None: "TS", "title": "TI", "abstract": "AB", "keywords": "AK", "year": "PY"},
         "arxiv": {None: "all", "title": "ti", "abstract": "abs"},
         "ieee_xplore": {None: ""},
+        "openalex": {None: ""},
         "semantic_scholar": {None: ""},
         "pubmed": {None: "", "title": "Title", "abstract": "Title/Abstract", "keywords": "Other Term",
                    "year": "Date - Publication"},
@@ -150,7 +151,7 @@ def adapt(tree, provider):
             raise ValueError("A consulta precisa de um termo positivo para esta base.") from None
         if provider == "springer_nature":
             return f"keyword: {words}", APPROXIMATION
-        if provider in {"crossref", "ieee_xplore", "semantic_scholar", "pubmed"}:
+        if provider in {"crossref", "ieee_xplore", "semantic_scholar", "pubmed", "openalex"}:
             return words, APPROXIMATION
         expression = " OR ".join(translate(Term(word), provider) for word in dict.fromkeys(words.split()))
         return f"({expression})", APPROXIMATION

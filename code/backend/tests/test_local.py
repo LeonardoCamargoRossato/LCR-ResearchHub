@@ -94,7 +94,7 @@ class LocalTests(unittest.TestCase):
             "name": "Pesquisa sintética", "question": "Qual é a pergunta?",
             "sources": ["wos", "scopus"], "mode": "custom", "limit": 4,
             "scopusQuery": "confirmed scopus", "webOfScienceQuery": "confirmed wos",
-            "authorize_retention": True,
+            "authorize_retention": True, "journal_articles_only": False,
         })
         self.assertEqual(item.status_code, 200)
         return "/research/" + item.json()["id"]

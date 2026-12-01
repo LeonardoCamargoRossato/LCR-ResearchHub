@@ -16,16 +16,19 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('fluxo local', () => {
   it('reconhece o backend, abre configurações e mantém equações independentes', async () => {
+    let openAlexVerified = false;
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.includes('/openalex/validate')) openAlexVerified = true;
       const providers = [
-        {id:'scopus', name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
-        {id:'wos', name:'Web of Science', filename:'WebOfScience', authentication:'key'},
-        {id:'arxiv', name:'arXiv', filename:'arXiv', authentication:'none'},
-        {id:'crossref', name:'Crossref', filename:'Crossref', authentication:'none'},
+        {id:'scopus', group:'primary', selectable:true, name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
+        {id:'wos', group:'primary', selectable:true, name:'Web of Science', filename:'WebOfScience', authentication:'key'},
+        {id:'arxiv', group:'complementary', selectable:true, name:'arXiv', filename:'arXiv', authentication:'none'},
+        {id:'crossref', group:'complementary', selectable:true, name:'Crossref', filename:'Crossref', authentication:'none'},
+        {id:'openalex', group:'complementary', selectable:openAlexVerified, name:'OpenAlex', implementation:'implemented', live_validated:openAlexVerified},
       ];
       const payload = path.endsWith('/health') ? health : path.endsWith('/providers') ? {providers} : path.endsWith('/projects') ? [] :
         path.endsWith('/convert') ? {providers: {scopus:{query:'TITLE-ABS-KEY(quantum)'}, wos:{query:'TS=(quantum)'},
-          crossref:{query:'quantum sensing', warning:'Approximate Crossref query'}}} :
+          arxiv:{query:'all:quantum'}, openalex:{query:'quantum'}, crossref:{query:'quantum sensing', warning:'Approximate Crossref query'}}} :
         path.includes('/scopus/validate') ? {...connections.scopus, state:'Conectado com limitações', reasons:['Starter fornece metadados básicos conforme o plano.']} :
         path.includes('/wos/validate') ? {...connections.wos, state:'Conectado'} : connections;
       return new Response(JSON.stringify(payload));
@@ -98,7 +101,15 @@ describe('fluxo local', () => {
       expect(inputs[0].value).toBe('quantum AND sensing');
       await click('Confirm queries');
       expect(node.textContent).toContain('arXiv');
-      await act(async () => { [...node.querySelectorAll('button')].find(b => b.textContent === 'Crossref')?.click(); });
+      expect(node.textContent).toContain('Primary Scientific Databases');
+      expect(node.textContent).toContain('Complementary Databases');
+      expect([...node.querySelectorAll('label')].find(l => l.textContent === 'Journal Articles Only')!.querySelector('input')!.checked).toBe(true);
+      expect([...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!.querySelector('input')!.disabled).toBe(true);
+      const openAlex = [...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!.closest('article')!;
+      await act(async () => { openAlex.querySelector('button')!.click(); });
+      expect([...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!
+        .closest('article')!.classList.contains('database-complementary')).toBe(true);
+      await click('Select all active complementary databases');
       await click('Continue');
       expect(node.textContent).toContain('TITLE-ABS-KEY(quantum)');
       expect(node.textContent).toContain('Approximate Crossref query');

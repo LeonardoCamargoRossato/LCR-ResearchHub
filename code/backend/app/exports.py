@@ -424,7 +424,7 @@ def persist_run(item, collected):
         manifest.update(original=item["genericExpression"], selected=item["sources"],
                         consulted=[p for p, progress in item["progress"].items() if progress.get("consulted")],
                         mode=item["mode"], requested_limit={"test": 10, "custom": item["limit"]}.get(item["mode"]),
-                        preserve_raw=item.get("preserve_raw", False),
+                        preserve_raw=item.get("preserve_raw", False), journal_articles_only=item.get("journal_articles_only", False),
                         retrieve_references=item.get("retrieve_references", False),
                         providers=item["progress"], files=descriptors)
         files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()

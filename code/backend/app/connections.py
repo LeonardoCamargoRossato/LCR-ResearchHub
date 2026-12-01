@@ -3,13 +3,13 @@ from collections.abc import Callable
 from typing import Literal
 from time import monotonic
 
-from .providers.registry import PROVIDERS
+from .providers.registry import BASE_COMPLEMENTARY, FUTURE, PRIMARY, PROVIDERS
 
 import keyring
 from fastapi import APIRouter, HTTPException
 from pydantic import AliasChoices, BaseModel, Field, SecretStr
 
-Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc", "pubmed"]
+Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc", "pubmed", "openalex"]
 router = APIRouter(prefix="/api")
 SERVICE = "LCR Research Hub"
 profiles = {}
@@ -55,9 +55,15 @@ def profile_for(provider):
     return profiles.get(provider)
 
 
+def selectable(provider):
+    return provider in PRIMARY | BASE_COMPLEMENTARY or bool(states.get(provider, {}).get("metadata_validated"))
+
+
 def public(provider):
     profile = profile_for(provider)
     return {
+        "credentials_configured": profile is not None,
+        "selectable": selectable(provider),
         "configured": profile is not None or PROVIDERS[provider].authentication in {"none", "optional key"},
         "institution": profile.institution if profile else "UFRGS",
         "mode": profile.mode if profile else "starter",
@@ -68,10 +74,33 @@ def public(provider):
     }
 
 
+def observe_acquisition(provider, profile, progress, records):
+    if profiles.get(provider) is not profile:
+        return
+    result = states.get(provider, {})
+    if progress["state"] in {"Credencial inválida", "Permissão insuficiente", "Quota excedida"}:
+        states[provider] = {"state": progress["state"], "quota": progress.get("quota", {}),
+                            "message": next(iter(reversed(progress["limitations"])), None)}
+        validated.pop(provider, None)
+    elif any(row.get("title") or row.get("doi") or row.get("abstract") for row in records):
+        states[provider] = {**result, "state": result.get("state") if result.get("metadata_validated") else "Conectado",
+                            "metadata_validated": True, "authentication_verified": profile is not None,
+                            "quota": progress.get("quota", {})}
+
+
 @router.get("/providers")
 def providers():
+    published = []
+    for key, value in PROVIDERS.items():
+        connection = public(key)
+        published.append({**value.catalog(key), "selectable": connection["selectable"],
+                          "credentials_configured": connection["credentials_configured"],
+                          "connection_state": connection["state"], "authentication_verified": connection.get("authentication_verified", False),
+                          "live_validated": connection.get("metadata_validated", False), "quota": connection.get("quota", {}),
+                          "reasons": connection.get("reasons", []), "message": connection.get("message")})
+
     return {"scopus": ["standard"], "wos": ["starter", "expanded"],
-            "providers": [value.catalog(key) for key, value in PROVIDERS.items()]}
+            "providers": [*published, FUTURE]}
 
 
 @router.get("/connections")

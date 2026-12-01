@@ -18,6 +18,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from . import connections
 from .connections import Provider
 from .providers import pubmed, scopus, wos
+from .providers.publication import plan as publication_plan
 from .providers.query import adapt, parse
 from .providers.registry import ADAPTERS, COLLECTION, DIAGNOSTIC, PROVIDERS, initial_offset
 from .providers.transport import Gate, PacedClient
@@ -51,6 +52,7 @@ class Research(BaseModel):
     preserve_raw: bool = False
     retrieve_references: bool = False
     allow_approximate: bool = False
+    journal_articles_only: bool = True
     overrides: dict[Provider, str] = Field(default_factory=dict)
     project_id: UUID | None = None
     question_id: UUID | None = None
@@ -73,10 +75,11 @@ def query_for(item, provider):
     query, limitation = conversion_for(item, provider)
     if limitation and not item.get("allow_approximate"):
         raise ValueError("Confirme as adaptações aproximadas antes de executar.")
-    return query
+    return publication_plan(provider, item.get("journal_articles_only", False)).query(query)
 
 
 class Conversion(BaseModel):
+    journal_articles_only: bool = True
     expression: str = Field(min_length=1, max_length=12000)
     providers: list[Provider] = Field(min_length=1, max_length=len(PROVIDERS))
 
@@ -91,9 +94,11 @@ def convert(payload: Conversion):
     for provider in dict.fromkeys(payload.providers):
         try:
             query, warning = adapt(tree, provider)
-            result[provider] = {"query": query, "warning": warning, "adapter_version": "3"}
+            publication = publication_plan(provider, payload.journal_articles_only)
+            result[provider] = {"query": publication.query(query), "warning": warning, "adapter_version": "4",
+                                "publication_filters": publication.describe(), "publication_limitation": publication.limitation}
         except ValueError as error:
-            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "3"}
+            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "4"}
     return {"original": payload.expression, "providers": result}
 
 
@@ -129,6 +134,8 @@ def create(draft: Research):
     data = draft.model_dump(mode="json", exclude={"folder_id"})
     data["sources"] = [p for p in ADAPTERS if p in draft.sources]
     for provider in data["sources"]:
+        if not connections.selectable(provider):
+            raise HTTPException(409, f"{PROVIDERS[provider].name}: Valide a recuperação de metadados antes de selecionar esta base.")
         try:
             query_for(data, provider)
         except ValueError as error:
@@ -165,11 +172,26 @@ def validate(provider, profile):
     try:
         with httpx.Client(timeout=20, trust_env=False) as client:
             paced = PacedClient(client, PROVIDERS[provider], Event(), GATES[provider])
+            publication = publication_plan(provider, True)
             total, batch, _, quota = ADAPTERS[provider].page(
-                paced, profile, DIAGNOSTIC[provider], 0 if provider == "scopus" else initial_offset(provider), 1)
+                paced, profile, publication.query(DIAGNOSTIC[provider]),
+                0 if provider == "scopus" else initial_offset(provider), 1,
+                **({"filters": dict(publication.parameters)} if publication.parameters else {}))
             if total < 0 or not isinstance(batch, list):
                 raise ValueError("Resposta inválida.")
             reasons = []
+            metadata_validated = False
+            sample = {}
+            if batch:
+                try:
+                    sample = ADAPTERS[provider].normalize(batch[0])
+                    metadata_validated = bool(sample.get("title") or sample.get("doi") or sample.get("abstract"))
+                    if not metadata_validated:
+                        reasons.append("A API respondeu, mas a amostra não continha título, DOI ou resumo.")
+                except (ValueError, AttributeError, TypeError, KeyError, IndexError):
+                    reasons.append("A API respondeu, mas a amostra de metadados não pôde ser interpretada.")
+            else:
+                reasons.append("A consulta de diagnóstico não retornou metadados.")
             if provider == "scopus":
                 if not profile.allow_enrichment:
                     reasons.append("A busca funcionou. A recuperação de resumos está desativada no perfil.")
@@ -180,10 +202,12 @@ def validate(provider, profile):
                     views = ["META_ABS", "FULL"] if profile.scopus_full else ["META_ABS"]
                     for view in views:
                         try:
-                            _, endpoint, _, _ = scopus.detail(paced, profile, record, view)
+                            fields, endpoint, _, _ = scopus.detail(paced, profile, record, view)
                             if endpoint is None:
                                 reasons.append("A busca funcionou, mas o registro não tem DOI nem EID utilizável.")
                                 break
+                            if not has_value(fields.get("abstract")):
+                                reasons.append(f"{view}: A amostra não contém resumo.")
                         except ProviderError as error:
                             reasons.append(f"{view}: {error}")
                             if error.status in {401, 403, 429}:
@@ -193,8 +217,10 @@ def validate(provider, profile):
             elif provider == "wos":
                 if profile.mode == "starter":
                     reasons.append("Starter fornece metadados básicos conforme o plano.")
-                elif profile.allow_enrichment:
-                    identifier = batch[0].get("UID") if batch else None
+                elif not has_value(sample.get("abstract")):
+                    reasons.append("Expanded respondeu, mas a amostra não contém resumo.")
+                if profile.mode == "expanded" and profile.allow_enrichment:
+                    identifier = batch[0].get("UID") if batch and isinstance(batch[0], dict) else None
                     if identifier:
                         try:
                             wos.reference_page(paced, profile, identifier, 1, 1)
@@ -206,9 +232,11 @@ def validate(provider, profile):
                         reasons.append("A busca Expanded funcionou. O endpoint de referências não foi testado.")
         return {"state": "Conectado com limitações" if reasons else "Conectado",
                 "found": total, "quota": quota, "collection": COLLECTION[provider], "reasons": reasons,
+                "authentication_verified": profile is not None,
+                "metadata_validated": metadata_validated,
                 "message": "Consulta de diagnóstico aceita. Campos dependem da licença."}
     except ProviderError as error:
-        return {"state": error.state, "message": str(error)}
+        return {"state": error.state, "message": str(error), "quota": error.quota}
     except (KeyError, ValueError, TypeError, AttributeError, IndexError, OverflowError):
         return {"state": "Serviço indisponível", "message": "Formato de resposta inesperado."}
 
@@ -223,13 +251,15 @@ def collect(client, item, provider, profile, progress, cancel, output):
     use_cursor = provider == "scopus"
     maximum = 10 if item["mode"] == "test" else item["limit"] if item["mode"] == "custom" else None
     offset = initial_offset(provider)
+    parameters = publication_plan(provider, item.get("journal_articles_only", False)).parameters
+    options = {"filters": dict(parameters)} if parameters else {}
     size = min(50, 10 if item["mode"] == "test" else item["limit"] if item["mode"] == "custom" else 50)
     progress["state"] = "Enviando equação"
     save(item)
     total, estimated, next_offset, batch = 0, False, None, []
     while not cancel.is_set():
         try:
-            total, batch, next_offset, quota = adapter.page(client, profile, query, offset, size)
+            total, batch, next_offset, quota = adapter.page(client, profile, query, offset, size, **options)
         except ProviderError as error:
             if use_cursor and offset == "*" and error.state in {"Permissão insuficiente", "Consulta recusada"}:
                 use_cursor = False
@@ -265,6 +295,8 @@ def collect(client, item, provider, profile, progress, cancel, output):
             output.append(record)
             progress["recovered"] = len(output)
         save(item)
+        if quota.get("openalex_timed_out") == "true":
+            break
         if ((target is not None and len(output) >= target) or not batch or next_offset is None
                 or (next_offset == offset and provider != "crossref")):
             break
@@ -277,6 +309,9 @@ def collect(client, item, provider, profile, progress, cancel, output):
         offset = next_offset
     if cancel.is_set():
         return "Cancelada"
+    if progress.get("quota", {}).get("openalex_timed_out") == "true":
+        progress["limitations"].append("A busca OpenAlex excedeu o tempo e retornou resultados parciais.")
+        return "Parcial"
     if maximum is not None and len(output) >= maximum:
         progress["coverage"] = "limitada" if estimated or total > maximum else "integral"
         return "Concluída"
@@ -324,10 +359,14 @@ def acquire_record(client, item, provider, profile, progress, cancel, raw):
     if item.get("preserve_raw"):
         record["original_api_record"] = original_payload(raw)
     if isinstance(record.get("doi"), str) and record["doi"]:
-        record["doi_url"] = "https://doi.org/" + quote(record["doi"], safe="/")
+        doi = record["doi"]
+        record["doi_url"] = doi if doi.startswith("https://doi.org/") else "https://doi.org/" + quote(doi, safe="/")
     initial = has_value(record.get("abstract"))
     if initial:
         record["abstract_retrieval_endpoint"] = endpoint
+        if provider == "openalex":
+            record["metadata_provenance"] = {"abstract": endpoint + "#abstract_inverted_index"}
+            record["abstract_representation"] = "reconstructed_from_inverted_index"
     scopus_allowed = provider == "scopus" and profile and profile.allow_enrichment
     wos_allowed = provider == "wos" and profile and profile.allow_enrichment and profile.mode == "expanded"
     references_allowed = provider in {"europe_pmc", "semantic_scholar"} and item.get("retrieve_references")
@@ -424,6 +463,9 @@ def collect_provider(item, provider, profile, cancel):
     try:
         if cancel.is_set():
             progress["state"] = "Cancelada"
+        elif not connections.selectable(provider):
+            progress["state"] = "Não configurado"
+            progress["limitations"].append("Valide a recuperação de metadados antes de selecionar esta base.")
         elif missing:
             progress["state"] = "Não configurado"
             progress["limitations"].append("Configure as credenciais deste provedor.")
@@ -436,12 +478,15 @@ def collect_provider(item, provider, profile, cancel):
         progress["state"] = error.state
         progress["limitations"].append(str(error))
         progress["technical_error"] = {"http_status": error.status, "state": error.state, "quota": error.quota}
+        if error.quota:
+            progress.setdefault("quota", {}).update(error.quota)
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
         progress["state"] = "Resposta incompleta"
         progress["limitations"].append("Formato de resposta inesperado.")
     progress["finishedAt"] = now()
     progress["unavailable"] = [field for field in FIELDS if not any(
         record.get(field) not in (None, [], "") for record in output)]
+    connections.observe_acquisition(provider, profile, progress, output)
     save(item)
     return output
 
@@ -502,9 +547,12 @@ def run(research_id: UUID):
             warnings = {p: conversion_for(item, p)[1] for p in item["sources"]}
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
+        publications = {p: publication_plan(p, item.get("journal_articles_only", False)) for p in item["sources"]}
         item["progress"] = {p: {"state": "Aguardando execução", "found": None, "requested": None,
                                "recovered": 0, "exported": 0, "query": queries[p],
-                               "collection": COLLECTION[p], "adapter_version": "3", "limitations": [warnings[p]] if warnings[p] else []} for p in item["sources"]}
+                               "collection": COLLECTION[p], "adapter_version": "4",
+                               "publication_filters": publications[p].describe(),
+                               "limitations": [note for note in (warnings[p], publications[p].limitation) if note]} for p in item["sources"]}
         item.update(status="executando", startedAt=now(), execution_id=item["id"])
         save(item)
         jobs[item["id"]] = cancel

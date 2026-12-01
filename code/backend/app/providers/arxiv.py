@@ -26,7 +26,7 @@ def normalize(raw):
     if not url or "/abs/" not in url:
         raise ValueError("Identificador arXiv inválido.")
     authors = raw.findall("atom:author", NS)
-    return {"source_record_id": url.split("/abs/", 1)[1], "source_url": url,
+    return {"document_type": "preprint", "source_record_id": url.split("/abs/", 1)[1], "source_url": url,
             "doi": get("arxiv:doi"), "title": get("atom:title"), "abstract": get("atom:summary"),
             "publication_date": get("atom:published"), "source_title": get("arxiv:journal_ref"),
             "authors": [a.findtext("atom:name", namespaces=NS) for a in authors],

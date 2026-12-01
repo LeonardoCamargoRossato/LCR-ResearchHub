@@ -45,7 +45,7 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
   const {t} = useLanguage();
   const [connection, setConnection] = useState(initial);
   const [institution, setInstitution] = useState(initial.institution);
-  const [mode, setMode] = useState(initial.mode);
+  const [mode, setMode] = useState(provider === 'wos' && !initial.configured ? 'expanded' : initial.mode);
   const [remember, setRemember] = useState(initial.remembered);
   const [full, setFull] = useState(initial.scopus_full || false);
   const [enrich, setEnrich] = useState(initial.allow_enrichment || false);
@@ -121,6 +121,7 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
       onChange={e => setEnrich(e.target.checked)}/> {t("Minha licença autoriza recuperação e retenção de referências pelo Expanded.")}</label>}
     <label className="check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> {t("Lembrar credenciais neste computador")}</label>
     <div className="actions">
+      {provider === 'openalex' && <a href="https://openalex.org/settings/api" target="_blank" rel="noreferrer">{t("Gerenciar chave OpenAlex")}</a>}
       <a href={info.documentation} target="_blank" rel="noreferrer">{t("Obter API Key")}</a>
       <a href="https://www.periodicos.capes.gov.br/" target="_blank" rel="noreferrer">{t("Acessar Portal CAPES")}</a>
     </div>
@@ -215,7 +216,7 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
   const [remember, setRemember] = useState(false);
   const [csv, setCsv] = useState(true);
   const [allowApproximate, setAllowApproximate] = useState(false);
-  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string; warning?: string}>>({});
+  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string; warning?: string; publication_filters?: string[]; publication_limitation?: string}>>({});
   const [previewing, setPreviewing] = useState(Boolean(draft.genericExpression.trim()));
   const [previewError, setPreviewError] = useState('');
   const providerInfo = (id: SourceKey) => providers.find(provider => provider.id === id);
@@ -270,16 +271,16 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
     setPreviewError('');
     setAllowApproximate(false);
     localApi<{providers: typeof preview}>(health, '/research/convert', 'POST', {
-      expression: draft.genericExpression, providers: draft.sources,
+      expression: draft.genericExpression, providers: draft.sources, journal_articles_only: draft.journal_articles_only !== false,
     }).then(result => { if (active) setPreview(result.providers); })
       .catch(error => { if (active) setPreviewError(errorText(error)); })
       .finally(() => { if (active) setPreviewing(false); });
     return () => { active = false; };
-  }, [health, draft.genericExpression, draft.sources, runId]);
+  }, [health, draft.genericExpression, draft.sources, draft.journal_articles_only, runId]);
 
   async function start() {
     const item = await localApi<Run>(health, '/research', 'POST', {
-      ...draft, ...scope, folder_id: folder?.id, name: draft.name.trim(), question: draft.question.trim(), mode, limit, allow_approximate: allowApproximate, authorize_retention: authorized,
+      ...draft, ...scope, folder_id: folder?.id, name: draft.name.trim(), question: draft.question.trim(), mode, limit, journal_articles_only: draft.journal_articles_only !== false, allow_approximate: allowApproximate, authorize_retention: authorized,
       ...(draft.genericExpression.trim() ? {overrides:{}, scopusQuery:'', webOfScienceQuery:''} : {}),
     });
     await localApi(health, '/research/' + item.id + '/run', 'POST');
@@ -334,6 +335,8 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         return <div key={id}><h3>{providerInfo(id)?.name || id} · {t(connection?.[id]?.state || 'Consultando perfil')}</h3>
           {hasGeneric ? <>
             {converted?.query && <pre>{converted.query}</pre>}
+            {!!converted?.publication_filters?.length && <p>{t("Filtros de publicação")}: {converted.publication_filters.join(' · ')}</p>}
+            {converted?.publication_limitation && <p>{t(converted.publication_limitation)}</p>}
             {converted?.warning && <p>{t(converted.warning)}</p>}
             {converted?.limitation && <p role="alert">{t(converted.limitation)}</p>}
           </> : legacy && <pre>{legacy}</pre>}
