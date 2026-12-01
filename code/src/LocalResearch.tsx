@@ -214,8 +214,10 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
   const [subfolder, setSubfolder] = useState(true);
   const [remember, setRemember] = useState(false);
   const [csv, setCsv] = useState(true);
-  const [overrides, setOverrides] = useState(draft.overrides || {});
-  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string}>>({});
+  const [allowApproximate, setAllowApproximate] = useState(false);
+  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string; warning?: string}>>({});
+  const [previewing, setPreviewing] = useState(Boolean(draft.genericExpression.trim()));
+  const [previewError, setPreviewError] = useState('');
   const providerInfo = (id: SourceKey) => providers.find(provider => provider.id === id);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -260,16 +262,25 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
     finally { setBusy(false); }
   }
 
-  async function convert() {
-    const result = await localApi<{providers: typeof preview}>(health, '/research/convert', 'POST', {
+  useEffect(() => {
+    if (runId || !draft.genericExpression.trim()) return;
+    let active = true;
+    setPreviewing(true);
+    setPreview({});
+    setPreviewError('');
+    setAllowApproximate(false);
+    localApi<{providers: typeof preview}>(health, '/research/convert', 'POST', {
       expression: draft.genericExpression, providers: draft.sources,
-    });
-    setPreview(result.providers);
-  }
+    }).then(result => { if (active) setPreview(result.providers); })
+      .catch(error => { if (active) setPreviewError(errorText(error)); })
+      .finally(() => { if (active) setPreviewing(false); });
+    return () => { active = false; };
+  }, [health, draft.genericExpression, draft.sources, runId]);
 
   async function start() {
     const item = await localApi<Run>(health, '/research', 'POST', {
-      ...draft, ...scope, folder_id: folder?.id, name: draft.name.trim(), question: draft.question.trim(), mode, limit, overrides, authorize_retention: authorized,
+      ...draft, ...scope, folder_id: folder?.id, name: draft.name.trim(), question: draft.question.trim(), mode, limit, allow_approximate: allowApproximate, authorize_retention: authorized,
+      ...(draft.genericExpression.trim() ? {overrides:{}, scopusQuery:'', webOfScienceQuery:''} : {}),
     });
     await localApi(health, '/research/' + item.id + '/run', 'POST');
     setRunId(item.id);
@@ -291,6 +302,10 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
     if (selection.id && selection.path) setFolder({id: selection.id, path: selection.path});
   }
 
+  const hasGeneric = Boolean(draft.genericExpression.trim());
+  const needsApproximation = Object.values(preview).some(item => item.warning);
+  const queryBlocked = hasGeneric && (previewing || Boolean(previewError) ||
+    draft.sources.some(provider => !preview[provider]?.query));
   const complete = run && !['executando', 'preparada'].includes(run.status);
   const missing = draft.sources.some(provider => !connection?.[provider]?.configured);
   const hasResults = complete && Object.values(run.progress).some(p => p && (p.recovered > 0 || p.state === 'Concluída'));
@@ -311,24 +326,27 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         <option value="full">{t("Pesquisa completa — dentro dos limites autorizados")}</option>
       </select></label>
       {mode === 'custom' && <label>{t("Limite por base")}<input type="number" min={1} max={100000} value={limit || ''} onChange={e => setLimit(Number(e.target.value))}/></label>}
-      {mode !== 'test' && draft.genericExpression.trim() && <button className="secondary" disabled={busy}
-        onClick={() => void perform(convert)}>{t("Conferir conversão por base")}</button>}
+      {previewing && <p role="status">{t("Adaptando consultas…")}</p>}
+      {previewError && <p role="alert">{t(previewError)}</p>}
       {draft.sources.map(id => {
-        const legacy = id === 'scopus' ? draft.scopusQuery : id === 'wos' ? draft.webOfScienceQuery : '';
+        const legacy = draft.overrides?.[id] || (id === 'scopus' ? draft.scopusQuery : id === 'wos' ? draft.webOfScienceQuery : '');
         const converted = preview[id];
         return <div key={id}><h3>{providerInfo(id)?.name || id} · {t(connection?.[id]?.state || 'Consultando perfil')}</h3>
-          {mode !== 'test' && <>
-            <label>{t("Equação nativa (opcional)")}<textarea value={overrides[id] ?? legacy}
-              onChange={event => setOverrides({...overrides, [id]: event.target.value})}/></label>
+          {hasGeneric ? <>
             {converted?.query && <pre>{converted.query}</pre>}
-            {converted?.limitation && !(overrides[id] ?? legacy).trim() && <p>{t(converted.limitation)}</p>}
-          </>}
+            {converted?.warning && <p>{t(converted.warning)}</p>}
+            {converted?.limitation && <p role="alert">{t(converted.limitation)}</p>}
+          </> : legacy && <pre>{legacy}</pre>}
         </div>;
       })}
+      {needsApproximation && <label className="check">
+        <input type="checkbox" checked={allowApproximate} onChange={e => setAllowApproximate(e.target.checked)}/>
+        {t("Aceito executar as consultas aproximadas exibidas acima.")}
+      </label>}
       <label className="check"><input type="checkbox" checked={authorized} onChange={e => setAuthorized(e.target.checked)}/> {t("Confirmo que meu acesso autoriza esta coleta, a retenção local dos registros e a exportação dos campos retornados.")}</label>
       <div className="actions">
         {missing && <button className="secondary" onClick={configure}>{t("Configurar acesso")}</button>}
-        <button className="primary" disabled={busy || !authorized || (!!scope.project_id && !scope.question_id) || !draft.name.trim() || !draft.question.trim() || (mode === 'custom' && (limit < 1 || limit > 100000))}
+        <button className="primary" disabled={busy || queryBlocked || (needsApproximation && !allowApproximate) || !authorized || (!!scope.project_id && !scope.question_id) || !draft.name.trim() || !draft.question.trim() || (mode === 'custom' && (limit < 1 || limit > 100000))}
           onClick={() => void perform(start)}>{t("Executar pesquisa")}</button>
         {(!draft.name.trim() || !draft.question.trim()) && <span>{t("Preencha o nome e a pergunta central na etapa Identificação.")}</span>}
       </div>

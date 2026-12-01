@@ -1,8 +1,7 @@
 import { LanguageContext, useLanguage, type Language } from './lib/i18n';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Execution, Settings, type Run } from './LocalResearch';
 import { localApi, runtimeIsLocal, type Health } from './lib/localApi';
-import { buildQueries } from './lib/queryBuilder';
 import type { ResearchDraft, ScientificProvider, SourceKey } from './types/research';
 
 const demoQuestion = 'Como a inteligência artificial contribui para a tomada de decisão em ambientes organizacionais complexos?';
@@ -50,9 +49,6 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
   const [historyError, setHistoryError] = useState('');
   const loopback = ['localhost', '127.0.0.1'].includes(location.hostname);
   const [runtime, setRuntime] = useState<'checking'|'public'|'local'|'offline'>(loopback ? 'checking' : 'public');
-  const suggestions = useMemo(() => buildQueries(draft.genericExpression || draft.keywords.map(k => JSON.stringify(k)).join(' AND ')),
-    [draft.genericExpression, draft.keywords]);
-  const queries = {scopus: draft.scopusQuery, webOfScience: draft.webOfScienceQuery};
   useEffect(() => {
     let live = true;
     if (!loopback) return;
@@ -87,7 +83,7 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
   const duplicate = () => open({...draft, id: crypto.randomUUID(), createdAt: new Date().toISOString(), status: 'rascunho', mode: 'custom'});
   const save = () => {
     const ready = {...draft, name: draft.name || `${t('Pesquisa')} ${new Date().toLocaleDateString(locale)}`,
-      scopusQuery: queries.scopus, webOfScienceQuery: queries.webOfScience, status:'preparada'};
+      status:'preparada'};
     const next = [ready, ...history.filter(x => x.id !== ready.id)];
     setHistory(next); localStorage.setItem('lcr-research-history', JSON.stringify(next)); setDraft(ready); setSaved(true); setStep(5);
   };
@@ -127,12 +123,12 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
       <button className="primary" onClick={start}>{t("Começar nova pesquisa")}</button><button className="secondary" onClick={()=>setPage('history')}>{t("Pesquisas anteriores")}</button></div>
       {runtime === 'public' && <p className="muted">{t("Prepare a pesquisa no website. Para consultar as bases e gerar planilhas, abra a aplicação local.")}</p>}</section>}
       {catalogError && <p role="alert">{t(catalogError)}</p>}
-      {page==='new' && <ResearchFlow providers={health ? providers : [{id:'scopus', name:'Scopus'}, {id:'wos', name:'Web of Science'}]} step={step} setStep={setStep} draft={draft} update={update} queries={queries} modal={modal} setModal={setModal} addKeyword={addKeyword} toggleSource={toggleSource} suggest={() => update({scopusQuery:suggestions.scopus, webOfScienceQuery:suggestions.webOfScience})} finalStep={
+      {page==='new' && <ResearchFlow providers={health ? providers : [{id:'scopus', name:'Scopus'}, {id:'wos', name:'Web of Science'}]} step={step} setStep={setStep} draft={draft} update={update} modal={modal} setModal={setModal} addKeyword={addKeyword} toggleSource={toggleSource} finalStep={
         health ? <Execution key={draft.id} providers={providers} health={health} draft={draft} runId={runId} setRunId={setRunId} configure={()=>setPage('settings')} duplicate={duplicate} newResearch={start}/> :
         runtime === 'public' ? <><h2>{t("Preparar pesquisa")}</h2>{saved && <p role="status">{t("Pesquisa salva no histórico deste navegador.")}</p>}
           <div className="actions"><button className="primary" onClick={save}>{t("Salvar pesquisa preparada")}</button>
           <button className="secondary" onClick={() => {
-            const url = URL.createObjectURL(new Blob([JSON.stringify({...draft, scopusQuery: queries.scopus, webOfScienceQuery: queries.webOfScience}, null, 2)], {type:'application/json'}));
+            const url = URL.createObjectURL(new Blob([JSON.stringify(draft, null, 2)], {type:'application/json'}));
             const a = document.createElement('a'); a.href = url; a.download = language === 'en' ? 'Research.json' : 'Pesquisa.json'; a.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 30000);
           }}>{t("Baixar pesquisa para aplicação local")}</button></div></> : <h2>{t("Executar pesquisa")}</h2>
@@ -151,18 +147,9 @@ function AppContent({setLanguage}: {setLanguage: (language: Language) => void}) 
   </div>;
 }
 function Info({title,children}:{title:string;children:React.ReactNode}) { return <section className="panel narrow"><p className="eyebrow">LCR RESEARCH HUB</p><h2>{title}</h2><div className="copy">{children}</div></section> }
-function ResearchFlow({providers,step,setStep,draft,update,queries,modal,setModal,addKeyword,toggleSource,suggest,finalStep}:{providers: Pick<ScientificProvider, "id" | "name">[];step:number;setStep:(n:number)=>void;draft:ResearchDraft;update:(p:Partial<ResearchDraft>)=>void;queries:{scopus:string;webOfScience:string};modal:boolean;setModal:(v:boolean)=>void;addKeyword:(v:string)=>void;toggleSource:(s:SourceKey)=>void;suggest:()=>void;finalStep:React.ReactNode}) {
+function ResearchFlow({providers,step,setStep,draft,update,modal,setModal,addKeyword,toggleSource,finalStep}:{providers: Pick<ScientificProvider, "id" | "name">[];step:number;setStep:(n:number)=>void;draft:ResearchDraft;update:(p:Partial<ResearchDraft>)=>void;modal:boolean;setModal:(v:boolean)=>void;addKeyword:(v:string)=>void;toggleSource:(s:SourceKey)=>void;finalStep:React.ReactNode}) {
  const {t} = useLanguage();
  const exampleQuery = '("naturalistic decision making" OR "sensemaking") AND ("artificial intelligence" OR "decision support")';
- function fillExampleQueries() {
-   const expression = draft.genericExpression.trim() ? draft.genericExpression : exampleQuery;
-   const examples = buildQueries(expression);
-   update({
-     genericExpression: expression,
-     scopusQuery: draft.scopusQuery.trim() ? draft.scopusQuery : examples.scopus,
-     webOfScienceQuery: draft.webOfScienceQuery.trim() ? draft.webOfScienceQuery : examples.webOfScience,
-   });
- }
  const labels=['Metodologia','Identificação','Palavras-chave','Equações','Bases','Executar pesquisa'];
  return <section className="panel"><div className="stepper">{labels.map((x,i)=><button className={i===step?'active':''} key={x} onClick={()=>i<=step&&setStep(i)}><span>{i+1}</span>{t(x)}</button>)}</div>
  {step===0&&<div className="flow"><h2>{t("Qual metodologia de revisão bibliográfica você deseja utilizar?")}</h2><div className="choice selected"><div><strong>{t("Revisão cienciométrica")}</strong><small>{t("Disponível na V1")}</small></div><button className="info" onClick={()=>setModal(true)} aria-label={t("Informações sobre revisão cienciométrica")}>i</button></div><div className="choice disabled"><div><strong>{t("Revisão sistemática")}</strong><small>{t("Em breve")}</small></div></div><div className="choice disabled"><div><strong>{t("Revisão narrativa")}</strong><small>{t("Em breve")}</small></div></div><button className="primary next" onClick={()=>setStep(1)}>{t("Continuar")}</button>{modal&&<div className="modal-backdrop" onClick={()=>setModal(false)}><div className="modal" role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()}><button className="close" onClick={()=>setModal(false)}>×</button><h3>{t("O que é cienciometria?")}</h3><p>{t("A cienciometria é o estudo quantitativo da produção científica. Utiliza publicações, citações, autores, instituições, palavras-chave e relações entre áreas para investigar a evolução e a estrutura da atividade científica.")}</p><p>{t("Na V1, o aplicativo automatiza a coleta de metadados como preparação para análises posteriores.")}</p></div></div>}</div>}
@@ -171,7 +158,18 @@ function ResearchFlow({providers,step,setStep,draft,update,queries,modal,setModa
    question: draft.question.trim() ? draft.question : t(demoQuestion),
  })}>{t("Exemplos para os campos")}</button><div className="nav-actions"><button className="secondary" onClick={()=>setStep(0)}>{t("Voltar")}</button><button className="primary" onClick={()=>setStep(2)}>{t("Continuar")}</button></div></div>}
  {step===2&&<div className="flow"><h2>{t("Quais palavras-chave fazem parte da pesquisa?")}</h2><KeywordEditor keywords={draft.keywords} addKeyword={addKeyword} update={update}/><div className="nav-actions"><button className="secondary" onClick={()=>setStep(1)}>{t("Voltar")}</button><button className="primary" onClick={()=>setStep(3)}>{t("Continuar")}</button></div></div>}
- {step===3&&<div className="flow"><h2>{t("Construa a equação de busca")}</h2><p className="muted">{t("A conversão é determinística e transparente. Você pode editar a expressão antes de confirmar.")}</p><label>{t("Equação personalizada")}<textarea value={draft.genericExpression} onChange={e=>update({genericExpression:e.target.value})} placeholder={'("naturalistic decision making" OR "sensemaking")\nAND\n("artificial intelligence" OR "decision support")'} /></label><button className="secondary" onClick={fillExampleQueries}>{t("Exemplos para os campos")}</button> <button className="secondary" onClick={suggest}>{t("Gerar sugestões da expressão genérica")}</button><div className="query-grid"><label>Scopus<textarea value={queries.scopus} onChange={e=>update({scopusQuery:e.target.value})}/></label><label>Web of Science<textarea value={queries.webOfScience} onChange={e=>update({webOfScienceQuery:e.target.value})}/></label></div><div className="nav-actions"><button className="secondary" onClick={()=>setStep(2)}>{t("Voltar")}</button><button className="primary" onClick={()=>{update({scopusQuery:queries.scopus,webOfScienceQuery:queries.webOfScience});setStep(4)}}>{t("Confirmar equações")}</button></div></div>}
+ {step===3&&<div className="flow">
+   <h2>{t("Construa a equação de busca")}</h2>
+   <p className="muted">{t("Digite uma equação. O aplicativo adapta a consulta a cada base selecionada.")}</p>
+   <label>{t("Equação personalizada")}<textarea value={draft.genericExpression}
+     onChange={e=>update({genericExpression:e.target.value, scopusQuery:'', webOfScienceQuery:'', overrides:{}})}
+     placeholder={exampleQuery}/></label>
+   <button className="secondary" onClick={()=>{if (!draft.genericExpression.trim()) update({genericExpression:exampleQuery, scopusQuery:'', webOfScienceQuery:'', overrides:{}});}}>
+     {t("Exemplos para os campos")}
+   </button>
+   <div className="nav-actions"><button className="secondary" onClick={()=>setStep(2)}>{t("Voltar")}</button>
+     <button className="primary" disabled={!draft.genericExpression.trim()} onClick={()=>setStep(4)}>{t("Confirmar equações")}</button></div>
+ </div>}
  {step===4&&<div className="flow"><h2>{t("Em quais bases científicas você deseja realizar esta pesquisa?")}</h2>{providers.map(provider => <SourceChoice key={provider.id} label={provider.name} active={draft.sources.includes(provider.id)} onClick={()=>toggleSource(provider.id)} />)}<div className="nav-actions"><button className="secondary" onClick={()=>setStep(3)}>{t("Voltar")}</button><button className="primary" disabled={!draft.sources.length} onClick={()=>setStep(5)}>{t("Continuar")}</button></div></div>}
  {step===5&&<div className="flow">{finalStep}<button className="secondary" onClick={()=>setStep(4)}>{t("Voltar")}</button></div>}
  </section>
