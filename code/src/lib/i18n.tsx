@@ -245,7 +245,13 @@ const english: Record<string, string> = {
   "Limite solicitado para esta coleta": "Requested search limit",
   "Metadados adicionais": "Additional metadata",
   "Referências": "References",
-  "Chave de API": "API key"
+  "Chave de API": "API key",
+  "Digite uma equação. O aplicativo adapta a consulta a cada base selecionada.": "Enter one equation. The app adapts it to each selected database.",
+  "Adaptando consultas…": "Adapting queries…",
+  "Aceito executar as consultas aproximadas exibidas acima.": "Run the approximate queries shown above.",
+  "Busca aproximada por termos positivos. Operadores booleanos, frases exatas e restrições por campo podem não ser preservados.": "Approximate search using positive terms. Boolean operators, exact phrases, and field restrictions may not be preserved.",
+  "A consulta precisa de um termo positivo para esta base.": "This database requires at least one positive search term.",
+  "Confirme as adaptações aproximadas antes de executar.": "Confirm the approximate queries before running the search."
 };
 
 function translate(text: string, language: Language): string {

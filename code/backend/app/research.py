@@ -18,7 +18,7 @@ from pydantic import AliasChoices, BaseModel, Field
 from . import connections
 from .connections import Provider
 from .providers import pubmed, scopus, wos
-from .providers.query import parse, translate
+from .providers.query import adapt, parse
 from .providers.registry import ADAPTERS, COLLECTION, DIAGNOSTIC, PROVIDERS, initial_offset
 from .providers.transport import Gate, PacedClient
 from .providers.common import ProviderError
@@ -50,6 +50,7 @@ class Research(BaseModel):
     authorize_retention: bool = False
     preserve_raw: bool = False
     retrieve_references: bool = False
+    allow_approximate: bool = False
     overrides: dict[Provider, str] = Field(default_factory=dict)
     project_id: UUID | None = None
     question_id: UUID | None = None
@@ -58,14 +59,21 @@ class Research(BaseModel):
 
 
 
-def query_for(item, provider):
+def conversion_for(item, provider):
     legacy = {"scopus": "scopusQuery", "wos": "webOfScienceQuery"}
     custom = item.get("overrides", {}).get(provider, item.get(legacy.get(provider)))
     if custom and custom.strip():
         if len(custom) > 12000:
             raise ValueError("Equação nativa excede o limite.")
-        return custom.strip()
-    return translate(parse(item["genericExpression"]), provider)
+        return custom.strip(), None
+    return adapt(parse(item["genericExpression"]), provider)
+
+
+def query_for(item, provider):
+    query, limitation = conversion_for(item, provider)
+    if limitation and not item.get("allow_approximate"):
+        raise ValueError("Confirme as adaptações aproximadas antes de executar.")
+    return query
 
 
 class Conversion(BaseModel):
@@ -82,9 +90,10 @@ def convert(payload: Conversion):
     result = {}
     for provider in dict.fromkeys(payload.providers):
         try:
-            result[provider] = {"query": translate(tree, provider), "adapter_version": "2"}
+            query, warning = adapt(tree, provider)
+            result[provider] = {"query": query, "warning": warning, "adapter_version": "3"}
         except ValueError as error:
-            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "2"}
+            result[provider] = {"query": None, "limitation": str(error), "adapter_version": "3"}
     return {"original": payload.expression, "providers": result}
 
 
@@ -490,11 +499,12 @@ def run(research_id: UUID):
         cancel = Event()
         try:
             queries = {p: query_for(item, p) for p in item["sources"]}
+            warnings = {p: conversion_for(item, p)[1] for p in item["sources"]}
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
         item["progress"] = {p: {"state": "Aguardando execução", "found": None, "requested": None,
                                "recovered": 0, "exported": 0, "query": queries[p],
-                               "collection": COLLECTION[p], "adapter_version": "2", "limitations": []} for p in item["sources"]}
+                               "collection": COLLECTION[p], "adapter_version": "3", "limitations": [warnings[p]] if warnings[p] else []} for p in item["sources"]}
         item.update(status="executando", startedAt=now(), execution_id=item["id"])
         save(item)
         jobs[item["id"]] = cancel

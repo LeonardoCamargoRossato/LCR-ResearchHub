@@ -76,19 +76,27 @@ def parse(expression):
 
 def translate(tree, provider):
     if isinstance(tree, Boolean):
-        if provider in {"semantic_scholar", "ieee_xplore", "springer_nature", "crossref", "pubmed"}:
+        if provider in {"springer_nature", "crossref"}:
             raise ValueError("Use uma equação nativa revisada para este provedor.")
         if tree.operator == "NOT":
-            if provider in {"scopus", "arxiv"}:
+            if provider in {"scopus", "arxiv", "ieee_xplore"}:
                 raise ValueError("O provedor exige AND NOT após uma expressão positiva.")
-            return f"NOT ({translate(tree.left, provider)})"
+            operand = translate(tree.left, provider)
+            return f"-{operand}" if provider == "semantic_scholar" else f"NOT ({operand})"
         if tree.operator == "AND" and isinstance(tree.right, Boolean) and tree.right.operator == "NOT":
-            return f"({translate(tree.left, provider)} AND NOT {translate(tree.right.left, provider)})"
-        return f"({translate(tree.left, provider)} {tree.operator} {translate(tree.right, provider)})"
+            if provider != "semantic_scholar":
+                operator = "NOT" if provider == "ieee_xplore" else "AND NOT"
+                return f"({translate(tree.left, provider)} {operator} {translate(tree.right.left, provider)})"
+        operator = {"AND": "+", "OR": "|"}.get(tree.operator) if provider == "semantic_scholar" else tree.operator
+        return f"({translate(tree.left, provider)} {operator} {translate(tree.right, provider)})"
     fields = {
         "scopus": {None: "TITLE-ABS-KEY", "title": "TITLE", "abstract": "ABS", "keywords": "KEY"},
         "wos": {None: "TS", "title": "TI", "abstract": "AB", "keywords": "AK", "year": "PY"},
         "arxiv": {None: "all", "title": "ti", "abstract": "abs"},
+        "ieee_xplore": {None: ""},
+        "semantic_scholar": {None: ""},
+        "pubmed": {None: "", "title": "Title", "abstract": "Title/Abstract", "keywords": "Other Term",
+                   "year": "Date - Publication"},
         "europe_pmc": {None: "", "title": "TITLE", "abstract": "ABSTRACT", "keywords": "KW", "year": "PUB_YEAR"},
     }
     if not tree.phrase and not re.fullmatch(r"[\w.*?/-]+", tree.text):
@@ -98,7 +106,7 @@ def translate(tree, provider):
     if provider not in fields:
         if tree.field or tree.phrase or any(c in tree.text for c in "*?"):
             raise ValueError("Equivalência semântica indisponível. Revise a equação nativa.")
-        return tree.text
+        return f"keyword: {tree.text}" if provider == "springer_nature" else tree.text
     mapping = fields[provider]
     if tree.field not in mapping:
         raise ValueError("Campo sem equivalência confirmada neste provedor.")
@@ -112,4 +120,37 @@ def translate(tree, provider):
         return f"{tag}({term})"
     if provider == "wos":
         return f"{tag}=({tree.text})"
+    if provider == "pubmed" and tree.field == "abstract":
+        raise ValueError("PubMed não oferece busca exclusiva no resumo.")
+    if provider == "pubmed":
+        return f"{tree.text}[{tag}]" if tag else tree.text
     return f"{tag}:{tree.text}" if tag else tree.text
+
+
+APPROXIMATION = ("Busca aproximada por termos positivos. Operadores booleanos, frases exatas "
+                 "e restrições por campo podem não ser preservados.")
+
+
+def positive_terms(tree):
+    if isinstance(tree, Term):
+        if tree.field != "year":
+            yield tree.text.strip('"').replace('\\', ' ').replace('*', ' ').replace('?', ' ')
+    elif tree.operator != "NOT":
+        yield from positive_terms(tree.left)
+        yield from positive_terms(tree.right)
+
+
+def adapt(tree, provider):
+    try:
+        return translate(tree, provider), None
+    except ValueError:
+        terms = [" ".join(re.findall(r"[\w./-]+", term)) for term in positive_terms(tree)]
+        words = " ".join(dict.fromkeys(term for term in terms if term.strip("./-")))
+        if not words:
+            raise ValueError("A consulta precisa de um termo positivo para esta base.") from None
+        if provider == "springer_nature":
+            return f"keyword: {words}", APPROXIMATION
+        if provider in {"crossref", "ieee_xplore", "semantic_scholar", "pubmed"}:
+            return words, APPROXIMATION
+        expression = " OR ".join(translate(Term(word), provider) for word in dict.fromkeys(words.split()))
+        return f"({expression})", APPROXIMATION

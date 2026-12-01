@@ -21,8 +21,11 @@ describe('fluxo local', () => {
         {id:'scopus', name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
         {id:'wos', name:'Web of Science', filename:'WebOfScience', authentication:'key'},
         {id:'arxiv', name:'arXiv', filename:'arXiv', authentication:'none'},
+        {id:'crossref', name:'Crossref', filename:'Crossref', authentication:'none'},
       ];
       const payload = path.endsWith('/health') ? health : path.endsWith('/providers') ? {providers} : path.endsWith('/projects') ? [] :
+        path.endsWith('/convert') ? {providers: {scopus:{query:'TITLE-ABS-KEY(quantum)'}, wos:{query:'TS=(quantum)'},
+          crossref:{query:'quantum sensing', warning:'Approximate Crossref query'}}} :
         path.includes('/scopus/validate') ? {...connections.scopus, state:'Conectado com limitações', reasons:['Starter fornece metadados básicos conforme o plano.']} :
         path.includes('/wos/validate') ? {...connections.wos, state:'Conectado'} : connections;
       return new Response(JSON.stringify(payload));
@@ -85,17 +88,21 @@ describe('fluxo local', () => {
       await click('Continue');
       await click('Example Text Fields');
       const inputs = node.querySelectorAll('textarea');
-      const wosBefore = inputs[2].value;
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0].value).toContain('naturalistic decision making');
       await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(inputs[1], 'TITLE-ABS-KEY(test)');
-        inputs[1].dispatchEvent(new Event('input', {bubbles:true}));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(inputs[0], 'quantum AND sensing');
+        inputs[0].dispatchEvent(new Event('input', {bubbles:true}));
       });
       await click('Example Text Fields');
-      expect(inputs[1].value).toBe('TITLE-ABS-KEY(test)');
-      expect(inputs[2].value).toBe(wosBefore);
+      expect(inputs[0].value).toBe('quantum AND sensing');
       await click('Confirm queries');
       expect(node.textContent).toContain('arXiv');
+      await act(async () => { [...node.querySelectorAll('button')].find(b => b.textContent === 'Crossref')?.click(); });
       await click('Continue');
+      expect(node.textContent).toContain('TITLE-ABS-KEY(quantum)');
+      expect(node.textContent).toContain('Approximate Crossref query');
+      expect(node.textContent).toContain('Run the approximate queries shown above.');
       expect(node.textContent).toContain('Test search');
       expect(node.textContent).toContain('Configure access');
     } finally {

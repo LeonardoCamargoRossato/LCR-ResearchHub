@@ -92,3 +92,21 @@ class RawAcquisition(unittest.TestCase):
             result = research.validate("scopus", profile)
         self.assertEqual(result["state"], "Conectado com limitações")
         self.assertEqual(result["reasons"], ["META_ABS: Credencial recusada pelo provedor."])
+
+    def test_one_equation_adapts_to_every_provider(self):
+        from backend.app.providers.query import adapt, parse
+
+        expression = '("naturalistic decision making" OR sensemaking) AND ("artificial intelligence" OR support)'
+        plan = {provider: adapt(parse(expression), provider) for provider in research.PROVIDERS}
+        self.assertEqual({provider for provider, (_, warning) in plan.items() if warning},
+                         {"crossref", "springer_nature"})
+        self.assertIn('OR sensemaking', plan["ieee_xplore"][0])
+        self.assertIn(' | sensemaking', plan["semantic_scholar"][0])
+        self.assertIn('all:"naturalistic decision making"', plan["arxiv"][0])
+        self.assertEqual(plan["crossref"][0], "naturalistic decision making sensemaking artificial intelligence support")
+        item = {"mode": "test", "genericExpression": expression}
+        with self.assertRaisesRegex(ValueError, "aproximadas"):
+            research.query_for(item, "crossref")
+        self.assertEqual(research.query_for({**item, "allow_approximate": True}, "crossref"), plan["crossref"][0])
+        self.assertEqual(adapt(parse("quantum AND NOT animals"), "ieee_xplore"), ("(quantum NOT animals)", None))
+        self.assertEqual(adapt(parse("quantum AND NOT animals"), "crossref")[0], "quantum")

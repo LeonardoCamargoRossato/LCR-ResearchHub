@@ -25,3 +25,5 @@ Modo de teste usa a equação do pesquisador, com teto de dez registros por base
 ## Interface bilíngue
 
 A interface abre em inglês e guarda a seleção de português neste navegador. Os exemplos de identificação, palavras-chave e equações preenchem somente campos vazios. Os testes de conexão mostram sucesso em verde e acesso parcial em amarelo com os motivos do diagnóstico. O resultado descreve as operações testadas e a modalidade configurada. O formato dos dados e dos relatórios de aquisição continua compatível com a entrega anterior.
+
+A etapa Equações recebe uma única expressão original. A execução mostra automaticamente as traduções de todas as bases selecionadas, inclusive no modo de teste. A confirmação de adaptações aproximadas é verificada no navegador e na API.

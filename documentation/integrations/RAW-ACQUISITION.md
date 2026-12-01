@@ -43,3 +43,11 @@ A interface pode ler `progress.<provider>.acquisition` para contagens de resumos
 Para exportar o payload nativo por registro, envie `preserve_raw: true` ao criar a pesquisa junto com a confirmação de retenção. JSON é armazenado como objeto original e XML como subárvore serializada. Isso não inclui o envelope HTTP, cabeçalhos ou bytes integrais da página. A opção depende de autorização para retenção e exportação do payload. Envie `retrieve_references: true` para consultar referências de Semantic Scholar e Europe PMC diretamente no provedor, quando a licença e a quota permitirem. O frontend oferece o seletor FULL no perfil Scopus quando o acesso a Abstract Retrieval está marcado. Os controles de payload bruto e referências complementares continuam disponíveis pela API.
 
 A autenticação via CAPES não confirma a concessão da Abstract Retrieval API. A Elsevier informa que partes da marcação do resumo completo só estão disponíveis em XML. O adaptador Scopus atual solicita JSON e preserva os dados entregues nesse formato. A coleta em XML e a validação da matriz de visões com o perfil institucional ficam pendentes.
+
+## Uma equação para todas as bases
+
+Na etapa Equações, informe só a expressão original. A tela de execução consulta `POST /api/research/convert` e mostra a consulta gerada por provedor em todos os modos. O campo `warning` indica adaptação aproximada. A API exige `allow_approximate: true` para executar essas consultas e guarda o aviso no manifesto. Consultas nativas importadas sem expressão original continuam aceitas.
+
+IEEE Xplore e Semantic Scholar recebem suas próprias formas de operadores booleanos. Crossref recebe termos bibliográficos e Springer Nature usa a busca Meta por palavras-chave quando a expressão não tem tradução verificada. Nas adaptações aproximadas, termos negados e restrições não representáveis podem ficar fora da consulta. As coberturas dos campos também variam entre as bases.
+
+[IEEE Xplore](https://developer.ieee.org/docs/read/metadata_api_details/Leveraging_Boolean_Logic) · [Semantic Scholar](https://api.semanticscholar.org/api-docs/graphs) · [Crossref](https://community.crossref.org/t/advanced-set-boolean-operators/4596) · [Springer Nature](https://dev.springernature.com/docs/api-endpoints/meta-api/)
