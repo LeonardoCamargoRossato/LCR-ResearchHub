@@ -1,7 +1,7 @@
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any
-import os, uuid, webbrowser
+import os, uuid, webbrowser, json, zipfile
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -110,8 +110,16 @@ def run_research(research_id: str):
         try:
             client = ScopusProvider(config["api_key"], config.get("insttoken")) if provider == "scopus" else WebOfScienceProvider(config["api_key"], config.get("api_mode", "starter"))
             query = item["scopus_query"] if provider == "scopus" else item["web_of_science_query"]
-            found = client.search(query or item["generic_expression"], item["limit"])
-            run_results[provider] = {"status":"completed","total_found":found.total_found,"records_recovered":len(found.records),"limitations":found.limitations,"records":found.records}
+            executed_query = query or item["generic_expression"]
+            found = client.search(executed_query, item["limit"])
+            records = found.records
+            acquisition = {"records_requested": item["limit"], "records_retrieved": len(records), "records_with_doi": sum(bool(r.get("doi")) for r in records), "records_without_doi": sum(not bool(r.get("doi")) for r in records), "abstracts_initial": sum(bool(r.get("abstract")) for r in records), "additional_abstracts": 0, "records_without_abstract": sum(not bool(r.get("abstract")) for r in records), "failed_metadata_requests": 0, "endpoint_used": "Scopus Search API"}
+            if provider == "scopus":
+                records, extra = client.enrich_records(records)
+                acquisition.update(extra)
+                acquisition["records_without_abstract"] = sum(not bool(r.get("abstract")) for r in records)
+                acquisition["endpoint_used"] = "Scopus Search API + Abstract Retrieval API META_ABS"
+            run_results[provider] = {"status":"completed","total_found":found.total_found,"records_recovered":len(records),"limitations":found.limitations,"executed_query":executed_query,"acquisition":acquisition,"records":records}
         except Exception as exc:
             run_results[provider] = {"status":"error","error":str(exc),"records":[]}
     item["results"] = run_results; item["status"] = "completed"
@@ -129,8 +137,8 @@ def export_research(research_id: str, payload: ExportInput):
     exported = {}
     for provider, data in item.get("results", {}).items():
         if data.get("status") != "completed": continue
-        xlsx, csv_path = export_results(target, provider, data.get("records", []), {"research_id": research_id, "question": item["question"], "generic_expression": item["generic_expression"], "executed_query": item.get(provider + "_query", ""), "total_found": data.get("total_found", 0)})
-        exported[provider] = {"xlsx": str(xlsx), "csv": str(csv_path), "records": len(data.get("records", []))}
+        xlsx, csv_path = export_results(target, provider, data.get("records", []), {"research_id": research_id, "question": item["question"], "generic_expression": item["generic_expression"], "executed_query": data.get("executed_query", ""), "total_found": data.get("total_found", 0), "acquisition": data.get("acquisition", {})})
+        exported[provider] = {"xlsx": str(xlsx), "csv": str(csv_path), "records": len(data.get("records", [])), "acquisition": data.get("acquisition", {})}
     item["exports"] = exported; save_research(item)
     return {"research_id": research_id, "folder": str(target), "exports": exported}
 
