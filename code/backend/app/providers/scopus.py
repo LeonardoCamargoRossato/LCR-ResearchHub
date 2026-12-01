@@ -1,4 +1,6 @@
-from .common import fetch, values
+from urllib.parse import quote
+
+from .common import ProviderError, fetch, values
 
 URL = "https://api.elsevier.com/content"
 
@@ -28,6 +30,7 @@ def normalize(raw):
     return {
         "source_record_id": raw.get("eid"), "doi": raw.get("prism:doi"), "title": raw.get("dc:title"),
         "authors": values(raw.get("author"), "authname") or raw.get("dc:creator"),
+        "abstract": raw.get("dc:description"), "author_keywords": raw.get("authkeywords"),
         "author_ids": values(raw.get("author"), "authid"), "publication_date": raw.get("prism:coverDate"),
         "affiliations": affiliation, "institutions": values(affiliation, "affilname"),
         "countries": values(affiliation, "affiliation-country"),
@@ -39,16 +42,26 @@ def normalize(raw):
     }
 
 
-def enrich(client, profile, record):
-    eid = record["source_record_id"]
-    if not isinstance(eid, str) or not eid.startswith("2-s2.0-") or not eid[7:].isdigit():
-        return {}
-    data, _ = fetch(client, URL + "/abstract/eid/" + eid, {"view": "FULL"}, headers(profile))
+def detail(client, profile, record, view="META_ABS"):
+    doi = record.get("doi")
+    eid = record.get("source_record_id")
+    if isinstance(doi, str) and doi.strip().startswith("10.") and "/" in doi and not {".", ".."}.intersection(doi.strip().split("/")):
+        endpoint = URL + "/abstract/doi/{doi}"
+        url = endpoint.replace("{doi}", quote(doi.strip(), safe="/"))
+    elif isinstance(eid, str) and eid.startswith("2-s2.0-") and eid[7:].isdigit():
+        endpoint = URL + "/abstract/eid/{eid}"
+        url = endpoint.replace("{eid}", eid)
+    else:
+        return {}, None, {}, None
+    data, quota = fetch(client, url, {"view": view}, headers(profile))
+    if "abstracts-retrieval-response" not in data:
+        raise ProviderError("Resposta incompleta", "Estrutura de Abstract Retrieval inesperada.", status=200, quota=quota)
     abstract = data["abstracts-retrieval-response"]
-    core = abstract.get("coredata", {})
-    authors = abstract.get("authors", {}).get("author")
+    core = abstract.get("coredata") or {}
+    authors = (abstract.get("authors") or {}).get("author")
     return {
         "abstract": core.get("dc:description"),
+        "publisher": core.get("dc:publisher"),
         "authors": values(authors, "ce:indexed-name"),
         "author_ids": values(authors, "@auid"), "orcid": values(authors, "orcid"),
         "affiliations": abstract.get("affiliation"),
@@ -56,4 +69,4 @@ def enrich(client, profile, record):
         "indexed_keywords": values((abstract.get("idxterms") or {}).get("mainterm"), "$"),
         "subject_areas": values((abstract.get("subject-areas") or {}).get("subject-area"), "$"),
         "references": (((abstract.get("item") or {}).get("bibrecord") or {}).get("tail") or {}).get("bibliography"),
-    }
+    }, endpoint, quota, data

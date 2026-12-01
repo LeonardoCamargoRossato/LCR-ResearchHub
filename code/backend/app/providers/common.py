@@ -1,9 +1,11 @@
 import httpx
 
 class ProviderError(Exception):
-    def __init__(self, state, message):
+    def __init__(self, state, message, *, status=None, quota=None):
         super().__init__(message)
         self.state = state
+        self.status = status
+        self.quota = quota or {}
 
 
 def fetch_response(client, url, params, headers):
@@ -17,11 +19,17 @@ def fetch_response(client, url, params, headers):
         429: ("Quota excedida", "Aguarde a renovação da quota indicada pelo provedor."),
         400: ("Consulta recusada", "Revise a equação ou os limites da API."),
     }
+    quota = quota_headers(response)
     if response.status_code != 200:
-        raise ProviderError(*errors.get(response.status_code, ("Serviço indisponível", "Resposta HTTP inesperada.")))
-    quota = {k: v for k, v in response.headers.items()
-             if k.startswith(("x-ratelimit-", "x-rate-limit-", "x-rec-", "x-req-")) and v.isascii() and v.isdecimal()}
+        state, message = errors.get(response.status_code, ("Serviço indisponível", "Resposta HTTP inesperada."))
+        raise ProviderError(state, message, status=response.status_code, quota=quota)
     return response, quota
+
+
+def quota_headers(response):
+    return {k: v for k, v in response.headers.items()
+            if k.startswith(("x-ratelimit-", "x-rate-limit-", "x-rec-", "x-req-", "retry-after"))
+            and v.isascii() and v.isdecimal()}
 
 
 def fetch(client, url, params, headers):
@@ -31,7 +39,7 @@ def fetch(client, url, params, headers):
         if not isinstance(data, dict):
             raise ValueError()
     except ValueError:
-        raise ProviderError("Serviço indisponível", "Resposta inválida do provedor.") from None
+        raise ProviderError("Resposta incompleta", "Resposta inválida do provedor.", status=response.status_code, quota=quota) from None
     return data, quota
 
 

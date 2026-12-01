@@ -9,7 +9,7 @@ import keyring
 from fastapi import APIRouter, HTTPException
 from pydantic import AliasChoices, BaseModel, Field, SecretStr
 
-Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc"]
+Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc", "pubmed"]
 router = APIRouter(prefix="/api")
 SERVICE = "LCR Research Hub"
 profiles = {}
@@ -26,6 +26,7 @@ class Profile(BaseModel):
     mode: Literal["starter", "expanded"] = Field(default="starter", validation_alias=AliasChoices("mode", "api_mode"))
     remember: bool = False
     allow_enrichment: bool = False
+    scopus_full: bool = False
 
 
 def secure_store():
@@ -61,6 +62,7 @@ def public(provider):
         "institution": profile.institution if profile else "UFRGS",
         "mode": profile.mode if profile else "starter",
         "allow_enrichment": profile.allow_enrichment if profile else False,
+        "scopus_full": profile.scopus_full if profile else False,
         "remembered": remembered.get(provider, False),
         **states.get(provider, {"state": "Aguardando validação" if profile or PROVIDERS[provider].authentication in {"none", "optional key"} else "Não configurado"}),
     }

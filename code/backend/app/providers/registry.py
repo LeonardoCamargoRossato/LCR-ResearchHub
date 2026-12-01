@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from . import arxiv, crossref, europe_pmc, ieee_xplore, scopus, semantic_scholar, springer_nature, wos
+from . import arxiv, crossref, europe_pmc, ieee_xplore, pubmed, scopus, semantic_scholar, springer_nature, wos
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class Provider:
                     authentication=self.authentication, pagination=self.pagination, fields=self.fields,
                     operators=self.operators, filters=[f for f in self.fields if f == "year"],
                     response_format=self.format, page_cap=self.cap, request_interval_seconds=self.delay,
-                    adapter_version="1", implementation="implemented", live_validated=False)
+                    adapter_version="2", implementation="implemented", live_validated=False)
 
 
 BOOLEAN = ("AND", "OR", "AND NOT")
@@ -33,11 +33,12 @@ PROVIDERS = {
     "springer_nature": Provider("Springer Nature", "Springer Nature", "https://dev.springernature.com/docs/api-endpoints/metadata-api/", "key", "offset", ()),
     "arxiv": Provider("arXiv", "Cornell University", "https://info.arxiv.org/help/api/user-manual.html", "none", "offset", ("title", "abstract"), BOOLEAN, "Atom", 3, 30000),
     "crossref": Provider("Crossref", "Crossref", "https://www.crossref.org/documentation/retrieve-metadata/rest-api/", "none", "cursor", ()),
+    "pubmed": Provider("PubMed", "NCBI", "https://www.ncbi.nlm.nih.gov/sites/books/NBK25499/", "optional key", "offset", (), format="JSON + XML", cap=10000),
     "europe_pmc": Provider("Europe PMC", "EMBL-EBI", "https://europepmc.org/RestfulWebService", "none", "cursor", ("title", "abstract", "keywords", "year"), BOOLEAN),
 }
-ADAPTERS = dict(zip(PROVIDERS, (scopus, wos, ieee_xplore, semantic_scholar, springer_nature, arxiv, crossref, europe_pmc), strict=True))
+ADAPTERS = dict(zip(PROVIDERS, (scopus, wos, ieee_xplore, semantic_scholar, springer_nature, arxiv, crossref, pubmed, europe_pmc), strict=True))
 NAMES = dict(zip(PROVIDERS, ("Scopus", "WebOfScience", "IEEEXplore", "SemanticScholar",
-                            "SpringerNature", "arXiv", "Crossref", "EuropePMC"), strict=True))
+                            "SpringerNature", "arXiv", "Crossref", "PubMed", "EuropePMC"), strict=True))
 DIAGNOSTIC = dict.fromkeys(PROVIDERS, "bibliometrics") | {
     "scopus": 'TITLE-ABS-KEY("naturalistic decision making")',
     "wos": 'TS=("naturalistic decision making")',
