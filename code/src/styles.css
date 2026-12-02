@@ -22,3 +22,11 @@
 .database-option p { margin-block: .4rem; }
 .database-actions { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
 .database-group > .secondary, .database-group details > .secondary { margin-block: .5rem; }
+
+.database-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.database-heading h3, .database-heading .check { margin: 0; }
+.publication-options { margin-block: 1rem; }
+.modal { max-height: 85vh; overflow-y: auto; }
+.acquisition-summary { padding: .8rem 1rem; background: #eef3fb; border-radius: 8px; margin-block: 1rem; }
+.provider-panel[data-outcome="problem"] { border-color: #ac4949; background: #fff0ef; }
+.provider-panel progress { width: 100%; accent-color: #2563eb; }

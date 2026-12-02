@@ -16,7 +16,7 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
-app = FastAPI(title="LCR Research Hub Local API", version="1.2.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+app = FastAPI(title="LCR Research Hub Local API", version="1.3.0", docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
 app.add_middleware(LoopbackProtection)
 
 

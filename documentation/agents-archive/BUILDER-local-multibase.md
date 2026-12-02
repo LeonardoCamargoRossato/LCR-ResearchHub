@@ -29,3 +29,7 @@ A interface abre em inglês e guarda a seleção de português neste navegador. 
 A etapa Equações recebe uma única expressão original. A execução mostra automaticamente as traduções de todas as bases selecionadas, inclusive no modo de teste. A confirmação de adaptações aproximadas é verificada no navegador e na API.
 
 A seleção agrupa quatro bases primárias e complementares ativas ou pendentes. O modo padrão aplica filtros nativos de periódicos e mantém arXiv como pré-print separado. OpenAlex foi implementado com cursor, resumo reconstruído a partir do índice original e verificação de orçamento gratuito por página. Veja [estados reais, filtros e permissões](../integrations/PROVIDER-PRIORITIES.md).
+
+## v1.3.0 — Multi-API Acquisition Engine
+
+Catálogo de 31 APIs, três cards, credenciais locais e filtros estruturados. Checkpoints atomizam registros e continuidade por página; planilhas incrementais e rodadas retomáveis mantêm o histórico, sem executar novamente fontes concluídas. Consulte [instalação e exemplo](../installation/LOCAL-RUNTIME-V1-3.md), [arquitetura](../decision-archive/ADR-005-file-backed-acquisition.md) e [inventário e pendências](../integrations/INVENTORY-V1-3.md).

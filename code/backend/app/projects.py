@@ -1,10 +1,9 @@
-from contextlib import closing
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from .research import db
+from . import file_store, research
 
 router = APIRouter(prefix="/api/projects")
 
@@ -20,42 +19,44 @@ class QuestionLabel(BaseModel):
 def scope(project, question):
     if project is None and question is None:
         return {}
-    with closing(db()) as conn:
-        row = conn.execute(
-            "SELECT p.name,q.name FROM questions q JOIN projects p ON p.id=q.project_id WHERE p.id=? AND q.id=?",
-            (str(project), str(question)),
-        ).fetchone()
-    if row is None:
+    with research.lock:
+        file_store.previous_version(research.DATA)
+        parent = file_store.read_json(file_store.entry(research.DATA, "projects", project)) if project else None
+        child = file_store.read_json(file_store.entry(research.DATA, "questions", question)) if question else None
+    if not parent or not child or child["project_id"] != str(project):
         raise HTTPException(404, "Pergunta indisponível neste projeto.")
-    return {"project_name": row[0], "question_name": row[1]}
+    return {"project_name": parent["name"], "question_name": child["name"]}
 
 
 @router.get("")
 def projects():
-    with closing(db()) as conn:
-        return [{"id": k, "name": name} for k, name in conn.execute("SELECT id,name FROM projects ORDER BY rowid")]
+    with research.lock:
+        file_store.previous_version(research.DATA)
+        return file_store.entries(research.DATA, "projects")
 
 
 @router.post("", status_code=201)
 def create_project(payload: Label):
-    identifier = str(uuid4())
-    with closing(db()) as conn, conn:
-        conn.execute("INSERT INTO projects VALUES (?,?)", (identifier, payload.name))
-    return {"id": identifier, "name": payload.name}
+    item = {"id": str(uuid4()), "name": payload.name}
+    with research.lock:
+        file_store.previous_version(research.DATA)
+        file_store.write_json(file_store.entry(research.DATA, "projects", item["id"]), item)
+    return item
 
 
 @router.get("/{project_id}/questions")
 def questions(project_id: UUID):
-    with closing(db()) as conn:
-        return [{"id": k, "name": name} for k, name in conn.execute(
-            "SELECT id,name FROM questions WHERE project_id=? ORDER BY rowid", (str(project_id),))]
+    with research.lock:
+        file_store.previous_version(research.DATA)
+        return [item for item in file_store.entries(research.DATA, "questions") if item["project_id"] == str(project_id)]
 
 
 @router.post("/{project_id}/questions", status_code=201)
 def create_question(project_id: UUID, payload: QuestionLabel):
-    identifier = str(uuid4())
-    with closing(db()) as conn, conn:
-        if not conn.execute("SELECT 1 FROM projects WHERE id=?", (str(project_id),)).fetchone():
+    item = {"id": str(uuid4()), "project_id": str(project_id), "name": payload.name}
+    with research.lock:
+        file_store.previous_version(research.DATA)
+        if not file_store.entry(research.DATA, "projects", project_id).exists():
             raise HTTPException(404, "Projeto indisponível.")
-        conn.execute("INSERT INTO questions VALUES (?,?,?)", (identifier, str(project_id), payload.name))
-    return {"id": identifier, "project_id": str(project_id), "name": payload.name}
+        file_store.write_json(file_store.entry(research.DATA, "questions", item["id"]), item)
+    return item

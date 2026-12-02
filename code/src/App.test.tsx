@@ -6,7 +6,7 @@ import App from './App';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
-const health = {service:'lcr-research-hub',status:'ok',runtime:'local',version:'1.2.0',session:'fixture',build:'test'};
+const health = {service:'lcr-research-hub',status:'ok',runtime:'local',version:'1.3.0',session:'fixture',build:'test'};
 const connections = {
   scopus:{configured:false,state:'Não configurado',institution:'UFRGS',mode:'starter',remembered:false},
   wos:{configured:false,state:'Não configurado',institution:'UFRGS',mode:'starter',remembered:false},
@@ -20,11 +20,11 @@ describe('fluxo local', () => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path.includes('/openalex/validate')) openAlexVerified = true;
       const providers = [
-        {id:'scopus', group:'primary', selectable:true, name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
-        {id:'wos', group:'primary', selectable:true, name:'Web of Science', filename:'WebOfScience', authentication:'key'},
-        {id:'arxiv', group:'complementary', selectable:true, name:'arXiv', filename:'arXiv', authentication:'none'},
-        {id:'crossref', group:'complementary', selectable:true, name:'Crossref', filename:'Crossref', authentication:'none'},
-        {id:'openalex', group:'complementary', selectable:openAlexVerified, name:'OpenAlex', implementation:'implemented', live_validated:openAlexVerified},
+        {id:'scopus', group:'primary', selectable:true, credentials_configured:true, name:'Scopus', filename:'Scopus', authentication:'key + optional institutional token'},
+        {id:'wos', group:'primary', selectable:true, credentials_configured:true, name:'Web of Science', filename:'WebOfScience', authentication:'key'},
+        {id:'arxiv', group:'complementary_abstracts', selectable:true, name:'arXiv', filename:'arXiv', authentication:'none'},
+        {id:'crossref', group:'complementary_limited', selectable:true, name:'Crossref', filename:'Crossref', authentication:'none'},
+        {id:'openalex', group:'primary', selectable:openAlexVerified, name:'OpenAlex', implementation:'implemented', live_validated:openAlexVerified},
       ];
       const payload = path.endsWith('/health') ? health : path.endsWith('/providers') ? {providers} : path.endsWith('/projects') ? [] :
         path.endsWith('/convert') ? {providers: {scopus:{query:'TITLE-ABS-KEY(quantum)'}, wos:{query:'TS=(quantum)'},
@@ -102,14 +102,21 @@ describe('fluxo local', () => {
       await click('Confirm queries');
       expect(node.textContent).toContain('arXiv');
       expect(node.textContent).toContain('Primary Scientific Databases');
-      expect(node.textContent).toContain('Complementary Databases');
+      expect(node.textContent).toContain('Complementary databases with abstracts');
       expect([...node.querySelectorAll('label')].find(l => l.textContent === 'Journal Articles Only')!.querySelector('input')!.checked).toBe(true);
       expect([...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!.querySelector('input')!.disabled).toBe(true);
       const openAlex = [...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!.closest('article')!;
       await act(async () => { openAlex.querySelector('button')!.click(); });
       expect([...node.querySelectorAll('label')].find(l => l.textContent === 'OpenAlex')!
-        .closest('article')!.classList.contains('database-complementary')).toBe(true);
-      await click('Select all active complementary databases');
+        .closest('article')!.classList.contains('database-primary')).toBe(true);
+      const groups = [...node.querySelectorAll('.database-group')];
+      expect(groups).toHaveLength(3);
+      const toggleAll = (index: number) => groups[index].querySelector<HTMLInputElement>('input')!;
+      const scopusCheckbox = [...groups[0].querySelectorAll('label')].find(l=>l.textContent==='Scopus')!.querySelector('input')!;
+      await act(async () => { scopusCheckbox.click(); });
+      expect(toggleAll(0).indeterminate).toBe(true);
+      await act(async () => { toggleAll(0).click(); toggleAll(1).click(); toggleAll(2).click(); });
+      expect(toggleAll(0).checked).toBe(true);
       await click('Continue');
       expect(node.textContent).toContain('TITLE-ABS-KEY(quantum)');
       expect(node.textContent).toContain('Approximate Crossref query');

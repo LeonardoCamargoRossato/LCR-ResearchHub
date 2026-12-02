@@ -76,7 +76,7 @@ def parse(expression):
 
 def translate(tree, provider):
     if isinstance(tree, Boolean):
-        if provider in {"springer_nature", "crossref"}:
+        if provider == "crossref":
             raise ValueError("Use uma equação nativa revisada para este provedor.")
         if tree.operator == "NOT":
             if provider in {"scopus", "arxiv", "ieee_xplore"}:
@@ -95,6 +95,11 @@ def translate(tree, provider):
         "arxiv": {None: "all", "title": "ti", "abstract": "abs"},
         "ieee_xplore": {None: ""},
         "openalex": {None: ""},
+        "springer_nature": {None: "", "year": "year"},
+        "springer_oa": {None: "", "year": "year"},
+        "nasa_ads": {None: "", "title": "title", "abstract": "abs", "year": "year"},
+        "doaj": {None: "", "title": "bibjson.title", "abstract": "bibjson.abstract", "keywords": "bibjson.keywords"},
+        "plos": {None: "", "title": "title", "abstract": "abstract"},
         "semantic_scholar": {None: ""},
         "pubmed": {None: "", "title": "Title", "abstract": "Title/Abstract", "keywords": "Other Term",
                    "year": "Date - Publication"},
@@ -143,15 +148,17 @@ def positive_terms(tree):
 
 def adapt(tree, provider):
     try:
+        if provider in {"crossref", "jstage"}:
+            raise ValueError()
         return translate(tree, provider), None
     except ValueError:
         terms = [" ".join(re.findall(r"[\w./-]+", term)) for term in positive_terms(tree)]
         words = " ".join(dict.fromkeys(term for term in terms if term.strip("./-")))
         if not words:
             raise ValueError("A consulta precisa de um termo positivo para esta base.") from None
-        if provider == "springer_nature":
-            return f"keyword: {words}", APPROXIMATION
-        if provider in {"crossref", "ieee_xplore", "semantic_scholar", "pubmed", "openalex"}:
+        if provider in {"springer_nature", "springer_oa"}:
+            return f"keyword:{words}", APPROXIMATION
+        if provider in {"crossref", "ieee_xplore", "semantic_scholar", "pubmed", "openalex", "jstage"}:
             return words, APPROXIMATION
         expression = " OR ".join(translate(Term(word), provider) for word in dict.fromkeys(words.split()))
         return f"({expression})", APPROXIMATION

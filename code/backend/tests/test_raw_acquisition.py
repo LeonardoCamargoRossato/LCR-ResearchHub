@@ -97,9 +97,9 @@ class RawAcquisition(unittest.TestCase):
         from backend.app.providers.query import adapt, parse
 
         expression = '("naturalistic decision making" OR sensemaking) AND ("artificial intelligence" OR support)'
-        plan = {provider: adapt(parse(expression), provider) for provider in research.PROVIDERS}
+        plan = {provider: adapt(parse(expression), provider) for provider in research.PROVIDERS if provider != "aps_harvest"}
         self.assertEqual({provider for provider, (_, warning) in plan.items() if warning},
-                         {"crossref", "springer_nature"})
+                         {"crossref", "jstage"})
         self.assertIn('OR sensemaking', plan["ieee_xplore"][0])
         self.assertIn(' | sensemaking', plan["semantic_scholar"][0])
         self.assertIn('all:"naturalistic decision making"', plan["arxiv"][0])
@@ -115,7 +115,7 @@ class RawAcquisition(unittest.TestCase):
         from backend.app.providers.publication import plan
         self.assertEqual(plan('scopus', True).query('TITLE(quantum)'),
                          '(TITLE(quantum)) AND SRCTYPE(j) AND (DOCTYPE(ar) OR DOCTYPE(re))')
-        self.assertEqual(plan('springer_nature', True).query('keyword: quantum'), 'type:Journal keyword: quantum')
+        self.assertEqual(plan('springer_nature', True).query('keyword: quantum'), 'keyword: quantum type:Journal')
         self.assertEqual(dict(plan('ieee_xplore', True).parameters), {'content_type': 'Journals'})
         self.assertEqual(dict(plan('crossref', True).parameters), {'filter': 'type:journal-article'})
         self.assertIn('Proceedings Paper', plan('wos', True).query('TS=(quantum)'))
@@ -160,3 +160,39 @@ class RawAcquisition(unittest.TestCase):
             with self.assertRaises(ProviderError):
                 openalex.page(client, profile, "quantum", "*", 1)
         self.assertEqual(calls, ["/rate-limit", "/works", "/rate-limit", "/works", "/rate-limit"])
+
+    def test_metadata_only_and_provider_empty_results(self):
+        from backend.app.providers import aps_harvest, ieee_xplore, jstage
+
+        query, warning = research.convert_expression("doi:10.1103/PRXQuantum.1.010306", "aps_harvest")
+        self.assertEqual(research.query_mode("aps_harvest", query, warning), "metadata_retrieval")
+        with self.assertRaises(ValueError):
+            research.convert_expression("alpha AND beta", "aps_harvest")
+
+        def mock(request):
+            if request.url.host == "harvest.aps.org":
+                self.assertEqual(request.headers["accept"], "application/vnd.tesseract.article+json")
+                return httpx.Response(200, json={"data": {"id": "fixture", "title": {"value": "Original"},
+                                                           "abstract": {"value": "Original abstract"}}})
+            if request.url.host == "api.jstage.jst.go.jp":
+                return httpx.Response(200, text='<feed xmlns="http://www.w3.org/2005/Atom"><result><status>ERR_001</status></result><entry/></feed>')
+            return httpx.Response(200, json={"total_records": 0})
+
+        with httpx.Client(transport=httpx.MockTransport(mock)) as client:
+            rows = aps_harvest.page(client, None, query, 0, 1)[1]
+            self.assertEqual(aps_harvest.normalize(rows[0])["abstract"], "Original abstract")
+            self.assertEqual(jstage.page(client, None, "journal", 0, 1)[:2], (0, []))
+            self.assertEqual(ieee_xplore.page(client, connections.Profile(api_key="fixture"), "journal", 0, 1)[:2], (0, []))
+
+    def test_round_expired_starts_no_requests(self):
+        from time import monotonic
+        from backend.app.providers.common import ProviderError
+        from backend.app.providers.transport import Gate, PacedClient
+
+        def unexpected(request):
+            self.fail("Expired round started a request")
+
+        with httpx.Client(transport=httpx.MockTransport(unexpected)) as client:
+            app = PacedClient(client, research.PROVIDERS["scopus"], Event(), Gate(), deadline=monotonic()-1)
+            with self.assertRaisesRegex(ProviderError, "Janela"):
+                app.get("https://example.test")

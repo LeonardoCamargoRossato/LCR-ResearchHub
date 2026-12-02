@@ -4,11 +4,12 @@ import type { FormEvent } from 'react';
 import { localApi, type Health } from './lib/localApi';
 import type { ResearchDraft, ScientificProvider, SourceKey } from './types/research';
 
-type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; allow_enrichment?: boolean; scopus_full?: boolean; message?: string; reasons?: string[] };
+type Connection = { configured: boolean; state: string; institution: string; mode: string; remembered: boolean; allow_enrichment?: boolean; scopus_full?: boolean; message?: string; reasons?: string[]; tested_at?: string; credential_storage?: string; authentication_verified?: boolean };
 type Connections = Record<SourceKey, Connection>;
 type Progress = { state: string; found: number | null; found_estimated?: boolean; requested: number | null; target?: number; quota?: Record<string, string>; recovered: number;
-  exported: number; query: string; collection: string; limitations: string[]; unavailable?: string[]; startedAt?: string; finishedAt?: string };
-export type Run = ResearchDraft & { progress: Partial<Record<SourceKey, Progress>>; exports: ExportFile[]; artifacts?: string[]; storage_error?: string };
+  exported: number; saved?: number; last_http?: number; requests?: number; next_eligible_at?: string;
+  requires_intervention?: boolean; acquisition?: Record<string, number>; query: string; collection: string; limitations: string[]; unavailable?: string[]; startedAt?: string; finishedAt?: string };
+export type Run = ResearchDraft & { progress: Partial<Record<SourceKey, Progress>>; exports: ExportFile[]; artifacts?: string[]; storage_error?: string; startedAt?: string; finishedAt?: string; version?: string; round?: number };
 type ExportFile = { id: string; name: string; path: string; available?: boolean };
 type Folder = { id: string; path: string };
 type Scope = { project_id?: string; question_id?: string };
@@ -21,17 +22,31 @@ export function Settings({ health, back, providers }: {health: Health; back: () 
   const [data, setData] = useState<Connections>();
   const [error, setError] = useState('');
   const [validating, setValidating] = useState(false);
+  const [rememberImport, setRememberImport] = useState(false);
+  const [importResult, setImportResult] = useState('');
   useEffect(() => {
     localApi<Connections>(health, '/connections').then(setData).catch(e => setError(errorText(e)));
   }, [health]);
-  return <section className="panel"><h2>{t("Configurações de acesso")}</h2>
+  return <section className="panel"><h2>{t("Credenciais das APIs")}</h2>
     <p>{t("O login CAFe dá acesso ao portal institucional. Gere uma chave no portal da API e confirme com sua biblioteca a licença, a rede ou VPN autorizada e a necessidade de token institucional.")}</p>
     {error && <p role="alert">{t(error)}</p>}
+    <details><summary>{t("Importar chaves do terminal")}</summary>
+      <label className="check"><input type="checkbox" checked={rememberImport} onChange={e=>setRememberImport(e.target.checked)}/>
+        {t("Lembrar credenciais neste computador")}</label>
+      <button className="secondary" onClick={async ()=>{
+        try {
+          const result = await localApi<{imported:string[]}>(health, '/credentials/import-environment', 'POST', {remember:rememberImport});
+          setImportResult(result.imported.join(', ') || 'Nenhuma credencial nova encontrada.');
+          setData(await localApi(health, '/connections'));
+        } catch (error) { setError(errorText(error)); }
+      }}>{t("Importar variáveis de ambiente")}</button>
+      {importResult && <p role="status">{t(importResult)}</p>}
+    </details>
     <button className="primary" disabled={validating || !providers.length} onClick={async () => {
       setValidating(true);
       setError('');
       try {
-        setData(await localApi(health, '/connections/batch', 'POST', {providers: providers.map(p => p.id), refresh: true}));
+        setData(await localApi(health, '/connections/batch', 'POST', {providers: providers.filter(p=>p.implementation !== 'planned').map(p => p.id), refresh: true}));
       } catch (error) { setError(errorText(error)); }
       finally { setValidating(false); }
     }}>{t(validating ? 'Validando conexões…' : 'Validar todas as conexões')}</button>
@@ -45,7 +60,7 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
   const {t} = useLanguage();
   const [connection, setConnection] = useState(initial);
   const [institution, setInstitution] = useState(initial.institution);
-  const [mode, setMode] = useState(provider === 'wos' && !initial.configured ? 'expanded' : initial.mode);
+  const [mode, setMode] = useState(initial.mode);
   const [remember, setRemember] = useState(initial.remembered);
   const [full, setFull] = useState(initial.scopus_full || false);
   const [enrich, setEnrich] = useState(initial.allow_enrichment || false);
@@ -97,6 +112,11 @@ function ProviderSettings({health, provider, initial, info}: {health: Health; pr
     outcome === 'limited' ? [connection.message || 'Campos dependem da licença e do plano da API.'] : [];
   return <form onSubmit={submit} className="provider-panel" data-outcome={busy ? undefined : outcome} autoComplete="off">
     <h3>{info.name}</h3>
+    <p>{t("Credenciais configuradas")}: {t(connection.configured && info.authentication !== 'none' ? "Sim" : info.authentication === 'none' ? "Dispensadas" : "Não")}</p>
+    {connection.tested_at && <p>{t("Último teste")}: {new Date(connection.tested_at).toLocaleString()}</p>}
+    {connection.authentication_verified && <p>{t("Autenticação verificada")}</p>}
+    {connection.credential_storage && <p>{t(connection.credential_storage === 'file' ? "Arquivo local protegido" : "Chaveiro seguro")}</p>}
+    {info.authentication_note && <p>{t(info.authentication_note)}</p>}
     <div role="status">
       <strong>{t(busy || connection.state)}</strong>
       {!busy && reasons.length > 0 && <ul>{reasons.map(reason => <li key={reason}>{t(reason)}</li>)}</ul>}
@@ -199,6 +219,14 @@ function ProjectSelection({health, scope, setScope, question}: {
   </details>;
 }
 
+function outcomeFor(progress: Progress) {
+  if (progress.state === 'Concluída') return 'success';
+  if (['Aguardando execução','Enviando equação','Recuperando registros','Recuperando metadados adicionais'].includes(progress.state)) return undefined;
+  if (progress.requires_intervention) return 'problem';
+  if (progress.recovered || ['Parcial','Quota excedida','Cancelada','Serviço indisponível'].includes(progress.state)) return 'limited';
+  return 'problem';
+}
+
 export function Execution({ health, draft, runId, setRunId, configure, duplicate, newResearch, providers }: {
   providers: ScientificProvider[]; health: Health; draft: ResearchDraft; runId: string | null; setRunId: (id: string) => void;
   configure: () => void; duplicate: () => void; newResearch: () => void;
@@ -216,13 +244,14 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
   const [remember, setRemember] = useState(false);
   const [csv, setCsv] = useState(true);
   const [allowApproximate, setAllowApproximate] = useState(false);
-  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string; warning?: string; publication_filters?: string[]; publication_limitation?: string}>>({});
+  const [preview, setPreview] = useState<Record<SourceKey, {query: string | null; limitation?: string; warning?: string; publication_filters?: string[]; publication_limitation?: string; query_mode?: string}>>({});
   const [previewing, setPreviewing] = useState(Boolean(draft.genericExpression.trim()));
   const [previewError, setPreviewError] = useState('');
   const providerInfo = (id: SourceKey) => providers.find(provider => provider.id === id);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(Date.now());
+  const [pollVersion, setPollVersion] = useState(0);
   const path = '/research/' + runId;
 
   useEffect(() => {
@@ -253,7 +282,7 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
     }
     void poll();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [health, path, runId]);
+  }, [health, path, runId, pollVersion]);
 
   async function perform(action: () => Promise<void>) {
     setBusy(true);
@@ -272,11 +301,12 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
     setAllowApproximate(false);
     localApi<{providers: typeof preview}>(health, '/research/convert', 'POST', {
       expression: draft.genericExpression, providers: draft.sources, journal_articles_only: draft.journal_articles_only !== false,
+      publication_start: draft.publication_start, publication_end: draft.publication_end, journal_issn: draft.journal_issn,
     }).then(result => { if (active) setPreview(result.providers); })
       .catch(error => { if (active) setPreviewError(errorText(error)); })
       .finally(() => { if (active) setPreviewing(false); });
     return () => { active = false; };
-  }, [health, draft.genericExpression, draft.sources, draft.journal_articles_only, runId]);
+  }, [health, draft.genericExpression, draft.sources, draft.journal_articles_only, draft.publication_start, draft.publication_end, draft.journal_issn, runId]);
 
   async function start() {
     const item = await localApi<Run>(health, '/research', 'POST', {
@@ -334,6 +364,7 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         const converted = preview[id];
         return <div key={id}><h3>{providerInfo(id)?.name || id} · {t(connection?.[id]?.state || 'Consultando perfil')}</h3>
           {hasGeneric ? <>
+            {converted?.query_mode && <p>{t(converted.query_mode)}</p>}
             {converted?.query && <pre>{converted.query}</pre>}
             {!!converted?.publication_filters?.length && <p>{t("Filtros de publicação")}: {converted.publication_filters.join(' · ')}</p>}
             {converted?.publication_limitation && <p>{t(converted.publication_limitation)}</p>}
@@ -354,14 +385,31 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         {(!draft.name.trim() || !draft.question.trim()) && <span>{t("Preencha o nome e a pergunta central na etapa Identificação.")}</span>}
       </div>
     </>}
+    {run && <section className="acquisition-summary" aria-label={t("Resumo da aquisição")}>
+      <h3>{t("Resumo da aquisição")} · {t("Rodada")} {run.round || 1}</h3>
+      <pre>{run.genericExpression}</pre>
+      <p>{t("Fontes selecionadas")} {run.sources.length} · {t("Concluídas")} {Object.values(run.progress).filter(p=>p?.state==='Concluída').length}
+        {' · '}{t("Parciais")} {Object.values(run.progress).filter(p=>p && outcomeFor(p)==='limited').length}
+        {' · '}{t("Com erro")} {Object.values(run.progress).filter(p=>p && outcomeFor(p)==='problem').length}</p>
+      <p>{t("Encontrados")} {Object.values(run.progress).reduce((n,p)=>n+(p?.found || 0),0)} · {t("Recuperados")} {Object.values(run.progress).reduce((n,p)=>n+(p?.recovered || 0),0)} · {t("Salvos")} {Object.values(run.progress).reduce((n,p)=>n+(p?.saved ?? p?.exported ?? 0),0)}</p>
+      <p>{t("Tempo decorrido")}: {run.startedAt ? Math.max(0, Math.floor(((run.finishedAt ? Date.parse(run.finishedAt) : clock) - Date.parse(run.startedAt))/1000)) : 0} s</p>
+      <p>{t("Totais de registros, não de artigos únicos.")}</p>
+    </section>}
     {run && run.sources.map(provider => {
       const p = run.progress[provider];
       if (!p) return null;
       const elapsed = p.startedAt ? Math.max(0, Math.floor(((p.finishedAt ? Date.parse(p.finishedAt) : clock) - Date.parse(p.startedAt)) / 1000)) : 0;
       const workbook = [...files].reverse().find(f => f.name === (providerInfo(provider)?.filename || provider) + '.xlsx' && f.available);
-      return <article key={provider} className="provider-panel">
+      return <article key={provider} className="provider-panel" data-outcome={outcomeFor(p)}>
         <h3>{providerInfo(provider)?.name || provider}</h3><p role="status">{t(p.state)} · {elapsed} s · {p.collection}</p>
         <pre>{p.query}</pre>
+        {(p.target != null || run.status === 'executando') && <progress aria-label={t("Progresso da fonte")}
+          max={p.target || 1} value={p.target == null ? undefined : p.target === 0 ? 1 : Math.min(p.recovered,p.target)}/>}
+        <p>{t("Salvos")} {p.saved ?? p.exported} · {t("Resumos")} {(p.acquisition?.abstract_initial || 0)+(p.acquisition?.abstract_same_provider_detail || 0)}
+          {' · '}{t("Com palavras-chave")} {p.acquisition?.with_keywords ?? '—'}</p>
+        <p>{t("Último HTTP")} {p.last_http ?? '—'} · {t("Requisições")} {p.requests ?? '—'}</p>
+        {p.requires_intervention && <p>{t("Intervenção necessária")}</p>}
+        {p.next_eligible_at && <p>{t("Próxima tentativa")}: {new Date(p.next_eligible_at).toLocaleString()}</p>}
         <p>{t(p.found_estimated ? 'Total estimado' : 'Encontrados')} {p.found ?? '—'} · {t("Solicitados")} {p.requested ?? '—'} · {t("Recuperados")} {p.recovered} · {t("Restantes")} {p.target == null ? '—' : Math.max(0, p.target - p.recovered)} · {t("Exportados")} {p.exported}</p>
         {p.quota && Object.keys(p.quota).length > 0 && <details><summary>{t("Quota informada pelo provedor")}</summary>
           <ul>{Object.entries(p.quota).map(([key, value]) => <li key={key}>{key} {value}</li>)}</ul></details>}
@@ -373,8 +421,12 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
         </div>}
       </article>;
     })}
-    {run?.status === 'executando' && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/cancel', 'POST'); })}>{t("Cancelar coleta")}</button>}
+    {run?.status === 'executando' && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/cancel', 'POST'); })}>{t("Encerrar aquisição com os resultados atuais")}</button>}
     {run?.storage_error && <p role="alert">{t(run.storage_error)}</p>}
+    {complete && ['ResumoPesquisa.xlsx','ControleAquisicao.xlsx'].filter(name=>run.artifacts?.includes(name)).map(name=>
+      <button key={name} className="secondary" disabled={busy} onClick={()=>void perform(()=>download('/artifacts/'+name,name))}>
+        {t("Baixar")} {name}
+      </button>)}
     {hasResults && <>
       {run.artifacts?.includes('Todos-os-CSVs.zip') && <button className="primary" disabled={busy}
         onClick={() => void perform(() => download('/artifacts/Todos-os-CSVs.zip', 'Todos-os-CSVs.zip'))}>{t("Baixar todos os CSVs (ZIP)")}</button>}
@@ -398,9 +450,14 @@ export function Execution({ health, draft, runId, setRunId, configure, duplicate
       {firstFile && <button className="secondary" disabled={busy} onClick={() => void perform(async () => { await localApi(health, path + '/open-folder', 'POST', {file_id: firstFile.id}); })}>{t("Abrir pasta dos resultados")}</button>}
       {complete && Object.values(run.progress).some(result => result?.state !== 'Concluída') && <button className="secondary" disabled={busy}
         onClick={() => void perform(async () => {
-          const next = await localApi<{id: string}>(health, path + '/retry', 'POST');
-          setRunId(next.id);
-        })}>{t("Reexecutar bases pendentes")}</button>}
+          if (run.version === '1.3.0') {
+            await localApi(health, path + '/round', 'POST');
+            setPollVersion(current=>current+1);
+          } else {
+            const next = await localApi<{id: string}>(health, path + '/retry', 'POST');
+            setRunId(next.id);
+          }
+        })}>{t("Realizar nova rodada com fontes parciais e com erro")}</button>}
       {complete && <><button className="secondary" onClick={duplicate}>{t("Nova pesquisa com estas equações")}</button><button className="secondary" onClick={newResearch}>{t("Nova pesquisa")}</button></>}
     </div>
   </>;

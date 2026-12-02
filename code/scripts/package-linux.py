@@ -4,13 +4,14 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
-NAME = "LCR-ResearchHub-v1.2.0-linux"
+NAME = "LCR-ResearchHub-v1.3.0-linux"
 FILES = (
     "README.md", "AGENTS.md", "code/index.html", "code/package.json", "code/package-lock.json",
     "code/tsconfig.json", "code/vite.config.ts", "code/backend/requirements.txt",
-    "documentation/installation/LOCAL-RUNTIME.md", "documentation/integrations/README.md",
+    "documentation/installation/LOCAL-RUNTIME.md", "documentation/installation/LOCAL-RUNTIME-V1-3.md", "documentation/integrations/README.md",
     "documentation/integrations/MULTIBASE.md", "documentation/integrations/RAW-ACQUISITION.md",
-    "documentation/integrations/PROVIDER-PRIORITIES.md", "documentation/decision-archive/ADR-003-scientific-local-runtime.md",
+    "documentation/integrations/PROVIDER-PRIORITIES.md", "documentation/integrations/INVENTORY-V1-3.md",
+    "documentation/decision-archive/ADR-005-file-backed-acquisition.md", "documentation/decision-archive/ADR-003-scientific-local-runtime.md",
     "documentation/decision-archive/ADR-004-local-multibase.md", "documentation/agents-archive/BUILDER_V1_2.md",
     "documentation/agents-archive/BUILDER-local-multibase.md",
 )

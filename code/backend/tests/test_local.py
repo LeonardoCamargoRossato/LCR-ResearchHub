@@ -9,7 +9,7 @@ from unittest.mock import patch
 import httpx
 from openpyxl import load_workbook
 
-from backend.app import connections, exports, research
+from backend.app import connections, credential_files, exports, research
 from backend.app.main import app
 from backend.app.providers.common import ProviderError, fetch
 from backend.app.providers import scopus, wos
@@ -26,6 +26,7 @@ class LocalTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.directory_path = Path(self.directory.name)
         self.enterContext(patch.object(research, "DATA", self.directory_path))
+        self.enterContext(patch.object(credential_files, "CONFIG", self.directory_path / "credentials"))
         self.enterContext(patch.object(connections, "secure_store", return_value=None))
         self.headers = {"X-LCR-Session": self.request("GET", "/api/health").json()["session"]}
         for mapping in (connections.profiles, connections.states, connections.remembered, research.records):
@@ -55,8 +56,23 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(bad.status_code, 422)
         self.assertNotIn("SECRET-FIXTURE", bad.text)
         good = self.api("POST", "/connections/scopus/configure", {"api_key": "SECRET-FIXTURE", "remember": True})
-        self.assertTrue(good.json()["memory_only"])
+        self.assertEqual(good.json()["credential_storage"], "file")
         self.assertNotIn("SECRET-FIXTURE", good.text)
+
+    def test_imports_environment_and_enforces_private_permissions(self):
+        import os
+        import stat
+        with patch.dict(os.environ, {"SCOPUS_API_KEY": "", "ELSEVIER_API_KEY": "SYNTHETIC_ENV_KEY"}):
+            result = self.api("POST", "/credentials/import-environment", {"remember": True})
+        self.assertEqual(result.status_code, 200)
+        self.assertIn("scopus", result.json()["imported"])
+        connections.profiles.clear()
+        self.assertTrue(self.api("GET", "/connections").json()["scopus"]["credentials_configured"])
+        folder = credential_files.CONFIG
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((folder / credential_files.FILE).stat().st_mode), 0o600)
+        self.assertNotIn("SYNTHETIC_ENV_KEY", self.api("GET", "/connections").text)
+        self.assertEqual(self.api("DELETE", "/connections/scopus").status_code, 200)
 
     def test_adapters_and_errors(self):
         profile = connections.Profile(api_key="synthetic")
