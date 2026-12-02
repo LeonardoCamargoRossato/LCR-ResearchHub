@@ -60,6 +60,10 @@ def workbook(item, provider, output):
     report = book.create_sheet("04 - Relatório de Coleta")
     extra = None
     progress = item["progress"][provider]
+    columns = {**FIELDS, "publisher": "Editora", "license": "Licença", "missing_fields": "Campos ausentes",
+               "metadata_status": "Estado dos detalhes", "metadata_provenance": "Proveniência",
+               "original_api_record": "Registro original", "original_api_details": "Detalhes originais",
+               "abstract_origin": "Origem do resumo", "abstract_retrieval_endpoint": "Endpoint do resumo"}
     unavailable = set(progress.get("unavailable", []))
 
     def add(sheet, row):
@@ -81,7 +85,7 @@ def workbook(item, provider, output):
             cell = sheet.cell(number, col, value)
             if isinstance(value, str):
                 cell.data_type = "s"
-                if sheet is result and tuple(FIELDS)[col-1] in {"doi_url", "source_url"}:
+                if sheet is result and tuple(columns)[col-1] in {"doi_url", "source_url"}:
                     if value.startswith("https://") and len(value) <= 2048:
                         cell.hyperlink = value
             cell.alignment = Alignment(vertical="top", wrap_text=True)
@@ -91,16 +95,16 @@ def workbook(item, provider, output):
             elif number % 2 == 0:
                 cell.fill = PatternFill("solid", fgColor="EAF1FA")
 
-    add(result, FIELDS)
+    add(result, columns)
     for record in output:
-        add(result, (record.get(field) for field in FIELDS))
+        add(result, (record.get(field) for field in columns))
     add(summary, ["Campo", "Valor"])
     for field in ("id", "name", "methodology", "question", "keywords", "genericExpression", "scopusQuery", "webOfScienceQuery", "mode", "limit"):
         add(summary, [field, item[field]])
     add(summary, ["Equação executada", progress["query"]])
     add(summary, ["Coleção", progress["collection"]])
     add(dictionary, ["Campo", "Descrição", "Disponibilidade"])
-    for field, label in FIELDS.items():
+    for field, label in columns.items():
         add(dictionary, [field, label.strip(), "Ausente nos registros" if field in unavailable else "Presente"])
     add(report, ["Campo", "Valor"])
     for field, value in {**progress, "exported": len(output)}.items():
@@ -112,7 +116,7 @@ def workbook(item, provider, output):
         sheet.auto_filter.ref = sheet.dimensions
         for col in range(1, sheet.max_column + 1):
             width = 24 if sheet is result else 28 if col == 1 else 75
-            if sheet is result and tuple(FIELDS)[col-1] in {"title", "abstract", "affiliations", "references"}:
+            if sheet is result and tuple(columns)[col-1] in {"title", "abstract", "affiliations", "references"}:
                 width = 65
             sheet.column_dimensions[get_column_letter(col)].width = width
     buffer = io.BytesIO()
@@ -380,7 +384,10 @@ def open_folder(research_id: UUID, options: OpenFile):
 
 
 def run_path(item):
-    return research.DATA / "runs" / UUID(item["id"]).hex
+    identifier = UUID(item["id"]).hex
+    if item.get("artifact_round") is not None:
+        identifier += f"-round-{item['artifact_round']}"
+    return research.DATA / "runs" / identifier
 
 
 def slug(label, identifier):
@@ -393,6 +400,8 @@ def persist_run(item, collected):
                  if rows or item["progress"][provider]["state"] == "Concluída"}
     for provider, rows in available.items():
         item["progress"][provider]["exported"] = len(rows)
+    if item.get("version") == "1.3.0":
+        item["artifact_round"] = item["round"]
     path = run_path(item)
     path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     files = {}
@@ -407,6 +416,12 @@ def persist_run(item, collected):
             for name, content in files.items():
                 archive.writestr(name, content)
         files[ZIP_NAME] = zipped.getvalue()
+        if item.get("version") == "1.3.0":
+            from .checkpoints import folder
+            for name in ("ControleAquisicao.xlsx", "ResumoPesquisa.xlsx"):
+                report = folder(research.DATA, item) / name
+                if report.is_file():
+                    files[name] = report.read_bytes()
         lines = ["Equação original", item["genericExpression"], ""]
         for provider, progress in item["progress"].items():
             lines.extend([f"{PROVIDERS[provider].name} · adaptador {progress['adapter_version']}",
@@ -426,6 +441,8 @@ def persist_run(item, collected):
                         mode=item["mode"], requested_limit={"test": 10, "custom": item["limit"]}.get(item["mode"]),
                         preserve_raw=item.get("preserve_raw", False), journal_articles_only=item.get("journal_articles_only", False),
                         retrieve_references=item.get("retrieve_references", False),
+                        publication_start=item.get("publication_start"), publication_end=item.get("publication_end"),
+                        journal_issn=item.get("journal_issn"), round_history=item.get("round_history", []),
                         providers=item["progress"], files=descriptors)
         files["manifest.json"] = json.dumps(manifest, ensure_ascii=False, indent=2).encode()
         fd = os.open(staged, os.O_RDONLY | os.O_DIRECTORY)
@@ -441,7 +458,8 @@ def run_download(item, name):
     if name not in item.get("artifacts", []):
         raise HTTPException(404, "Arquivo indisponível.")
     mime = {".csv": "text/csv; charset=utf-8", ".zip": "application/zip",
-            ".json": "application/json", ".txt": "text/plain; charset=utf-8"}
+            ".json": "application/json", ".txt": "text/plain; charset=utf-8",
+            ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
     try:
         content = (run_path(item) / name).read_bytes()
     except OSError:

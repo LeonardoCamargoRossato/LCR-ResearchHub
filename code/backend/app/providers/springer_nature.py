@@ -4,9 +4,13 @@ URL = "https://api.springernature.com/meta/v2/json"
 
 
 def page(client, profile, query, offset, size):
-    data, quota = fetch(client, URL, {"api_key": profile.api_key.get_secret_value(), "q": query,
+    return request_page(client, URL, profile, query, offset, size)
+
+
+def request_page(client, url, profile, query, offset, size):
+    data, quota = fetch(client, url, {"api_key": profile.api_key.get_secret_value(), "q": query,
                                      "s": offset + 1, "p": size}, {})
-    return int(data["result"][0]["total"]), data["records"], offset + size, quota
+    return int(data["result"][0]["total"]), data.get("records", []), offset + size, quota
 
 
 def normalize(raw):

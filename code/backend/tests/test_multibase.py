@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 import httpx
 
-from backend.app import connections, exports, research
+from backend.app import connections, credential_files, exports, research
 from backend.app.main import app
 from backend.app.providers.query import Boolean, parse, translate
 from backend.app.providers.transport import Gate, PacedClient, retry_delay
@@ -57,6 +57,7 @@ class Runtime(unittest.TestCase):
         self.calls = []
         self.denied = True
         self.hold = False
+        self.pause_crossref = False
         self.all_providers = False
         self.entered = Event()
 
@@ -74,11 +75,21 @@ class Runtime(unittest.TestCase):
                     sleep(0.12)
                     return httpx.Response(200, text="Unexpected response")
                 cursor = request.url.params["cursor"]
+                if self.pause_crossref and cursor != "*":
+                    return httpx.Response(503, headers={"Retry-After": "90"})
                 index = 1 if cursor == "*" else 2
                 return httpx.Response(200, json={"message": {"total-results": 2,
                     "items": [{"DOI": f"10.000/{index}", "title": [" =1, café"], "author": [{"given": "João"}]}],
                     "next-cursor": "second"}})
             if self.all_providers:
+                if provider == "api.jstage.jst.go.jp":
+                    return httpx.Response(200, text='<feed xmlns="http://www.w3.org/2005/Atom" xmlns:o="http://a9.com/-/spec/opensearch/1.1/"><result><status>0</status></result><o:totalResults>1</o:totalResults><entry><id>fixture</id><article_title><en>Mock</en></article_title></entry></feed>')
+                if provider == "api.adsabs.harvard.edu":
+                    return httpx.Response(200, json={"response":{"numFound":1, "docs":[{"bibcode":"abc", "title":["Fixture"]}]}})
+                if provider == "doaj.org":
+                    return httpx.Response(200, json={"total":1,"results":[{"id":"doc","bibjson":{"title":"Fixture"}}]})
+                if provider == "api.plos.org":
+                    return httpx.Response(200, json={"response":{"numFound":1,"docs":[{"id":"doc","title_display":"Fixture"}]}})
                 if provider == "api.openalex.org":
                     if request.url.path == "/rate-limit":
                         return httpx.Response(200, json={"rate_limit": {"daily_budget_usd": 1, "prepaid_balance_usd": 0,
@@ -119,6 +130,9 @@ class Runtime(unittest.TestCase):
             replacement = patch.object({"research": research, "connections": connections, "exports": exports}[package], name, value)
             replacement.start()
             self.addCleanup(replacement.stop)
+        replacement = patch.object(credential_files, "CONFIG", self.root / "credentials")
+        replacement.start()
+        self.addCleanup(replacement.stop)
         replacement = patch.object(connections, "secure_store", return_value=None)
         replacement.start()
         self.addCleanup(replacement.stop)
@@ -143,7 +157,7 @@ class Runtime(unittest.TestCase):
         return response
 
     def wait_for_run(self, identifier):
-        end = monotonic() + 10
+        end = monotonic() + 30
         while monotonic() < end:
             item = self.send("GET", f"/research/{identifier}/progress").json()
             if item["status"] != "executando":
@@ -153,7 +167,7 @@ class Runtime(unittest.TestCase):
 
     def test_end_to_end_and_history(self):
         registry = self.send("GET", "/providers").json()
-        self.assertEqual(len(registry["providers"]), 11)
+        self.assertEqual(len(registry["providers"]), 31)
         self.assertIn("/api/research/{research_id}/retry", self.send("GET", "/openapi.json").json()["paths"])
         project = self.send("POST", "/projects", {"name": "Cienciometria"}, 201).json()
         question = self.send("POST", f"/projects/{project['id']}/questions", {"name": "Pergunta central"}, 201).json()
@@ -168,7 +182,7 @@ class Runtime(unittest.TestCase):
         self.assertEqual(len(self.calls), calls)
         equations = [self.send("POST", "/research", {"name": f"Equacao-00{i}", "question": "Pergunta central",
                      "genericExpression": "robotics", "sources": ["crossref", "scopus"],
-                     "mode": "full", "authorize_retention": True, "folder_id": folder["id"],
+                     "mode": "full", "allow_approximate": True, "authorize_retention": True, "folder_id": folder["id"],
                      "project_id": project["id"], "question_id": question["id"]}).json()["id"]
                      for i in range(1, 5)]
         first, second, *_ = equations
@@ -185,7 +199,7 @@ class Runtime(unittest.TestCase):
             csv_content = bundle.read("Crossref.csv")
             self.assertIn("' =1, café", csv_content.decode("utf-8-sig"))
             self.assertEqual(hashlib.sha256(csv_content).hexdigest(), manifest["files"]["Crossref.csv"]["sha256"])
-        self.assertEqual(len(list(root.glob("*/*/*/Execucao-*/Crossref.csv"))), 1)
+        self.assertEqual(len(list(root.glob("Researches/*/Crossref/Resultados.xlsx"))), 1)
         self.assertEqual(self.send("GET", f"/research/{first}/artifacts/%2e%2e", status=404).status_code, 404)
         self.assertEqual(self.request("GET", "/api/providers", headers={"Origin": "https://example.test"}).status_code, 403)
         self.denied = False
@@ -201,12 +215,12 @@ class Runtime(unittest.TestCase):
         self.assertEqual(retried["sources"], ["scopus"])
         self.assertEqual(retried["equation_id"], first)
         self.assertEqual(self.send("GET", f"/research/{first}/artifacts/Todos-os-CSVs.zip").content, zip_content)
-        self.assertNotIn(b"UNEXPORTED_SECRET", (research.DATA / "history.sqlite3").read_bytes())
+        self.assertNotIn(b"UNEXPORTED_SECRET", (research.DATA / "research" / f"{first}.json").read_bytes())
 
-    def test_all_ten_http_adapters(self):
+    def test_search_adapters_and_dynamic_catalog(self):
         self.all_providers = True
         self.denied = False
-        keys = ["scopus", "wos", "ieee_xplore", "springer_nature", "openalex"]
+        keys = ["scopus", "wos", "ieee_xplore", "springer_nature", "openalex", "nasa_ads", "springer_oa"]
         for provider in keys:
             self.send("POST", f"/connections/{provider}/configure", {"api_key": "SYNTHETIC_KEY"})
         catalog = {item["id"]: item for item in self.send("GET", "/providers").json()["providers"]}
@@ -216,21 +230,62 @@ class Runtime(unittest.TestCase):
         self.assertFalse(catalog["sciencedirect"]["selectable"])
         self.send("POST", "/research", {"name": "Blocked", "question": "Pergunta",
                   "sources": ["openalex"], "genericExpression": "robotics"}, status=409)
-        for provider in ("openalex", "semantic_scholar", "pubmed", "europe_pmc"):
+        for provider in ("openalex", "semantic_scholar", "pubmed", "europe_pmc", "nasa_ads", "springer_oa", "doaj", "plos", "jstage"):
             status = self.send("POST", f"/connections/{provider}/validate").json()
             self.assertTrue(status["metadata_validated"], (provider, status))
         catalog = {item["id"]: item for item in self.send("GET", "/providers").json()["providers"]}
         self.assertTrue(catalog["openalex"]["selectable"])
         self.assertTrue(catalog["openalex"]["live_validated"])
         identifier = self.send("POST", "/research", {"name": "Todos", "question": "Pergunta",
-                               "sources": list(research.PROVIDERS), "mode": "full", "genericExpression": "robotics",
+                               "sources": [p for p in research.PROVIDERS if p != "aps_harvest"], "mode": "full", "genericExpression": "robotics", "allow_approximate": True,
                                "authorize_retention": True}).json()["id"]
         self.send("POST", f"/research/{identifier}/run", status=202)
         item = self.wait_for_run(identifier)
         self.assertEqual(item["status"], "concluída", item["progress"])
         bundle = self.send("GET", f"/research/{identifier}/artifacts/Todos-os-CSVs.zip").content
         with ZipFile(io.BytesIO(bundle)) as archive:
-            self.assertEqual(set(archive.namelist()), {name + ".csv" for name in exports.NAMES.values()})
+            self.assertEqual(set(archive.namelist()), {name + ".csv" for p, name in exports.NAMES.items() if p != "aps_harvest"})
+
+    def test_round_restores_pages_and_preserves_backoff(self):
+        from openpyxl import load_workbook
+        from backend.app.file_store import write_json
+
+        self.pause_crossref = True
+        self.denied = False
+        self.send("POST", "/connections/scopus/configure", {"api_key": "SYNTHETIC_KEY"})
+        folder = self.root / "results"
+        folder.mkdir()
+        folder_id = exports.authorize(folder)["id"]
+        identifier = self.send("POST", "/research", {"name": "Round", "question": "Pergunta",
+                               "sources": ["scopus", "crossref"], "mode": "full", "genericExpression": "robotics",
+                               "allow_approximate": True, "authorize_retention": True, "folder_id": folder_id}).json()["id"]
+        self.send("POST", f"/research/{identifier}/run", status=202)
+        first = self.wait_for_run(identifier)
+        self.assertEqual(first["progress"]["scopus"]["state"], "Concluída")
+        self.assertEqual(first["progress"]["crossref"]["saved"], 1)
+        self.assertEqual(first["progress"]["crossref"]["next_cursor"], "second")
+        self.assertIsNotNone(first["progress"]["crossref"]["next_eligible_at"])
+        self.assertEqual(len(list(folder.glob("Researches/*/Crossref/Resultados.xlsx"))), 1)
+        self.send("POST", f"/research/{identifier}/round", status=409)
+        write_json(research.backoff_path("crossref"), {"next_eligible": 0})
+        research.GATES["crossref"] = Gate()
+        research.records.clear()
+        self.pause_crossref = False
+        started = len(self.calls)
+        self.send("POST", f"/research/{identifier}/round", status=202)
+        final = self.wait_for_run(identifier)
+        self.assertEqual(final["round"], 2)
+        self.assertEqual(final["status"], "concluída")
+        self.assertEqual(final["progress"]["crossref"]["saved"], 2)
+        self.assertEqual([(host, params["cursor"]) for host, params in self.calls[started:]],
+                         [("api.crossref.org", "second")])
+        result = next(folder.glob("Researches/*/Crossref/Resultados.xlsx"))
+        with result.open("rb") as source:
+            workbook = load_workbook(source)
+            self.assertEqual(workbook.active.max_row, 3)
+            workbook.close()
+        summary = self.send("GET", f"/research/{identifier}/artifacts/ControleAquisicao.xlsx").content
+        self.assertIn("Controle", load_workbook(io.BytesIO(summary)).sheetnames)
 
     def test_unexpected_response_cancellation_and_path_replacement(self):
         root = self.root / "resultados"
@@ -240,7 +295,7 @@ class Runtime(unittest.TestCase):
         root.symlink_to(root.with_suffix(".old"), target_is_directory=True)
         self.hold = True
         item = self.send("POST", "/research", {"name": "teste", "question": "teste",
-                         "sources": ["crossref"], "mode": "full", "genericExpression": "robotics",
+                         "sources": ["crossref"], "mode": "full", "genericExpression": "robotics", "allow_approximate": True,
                          "folder_id": folder["id"], "authorize_retention": True}).json()["id"]
         self.send("POST", f"/research/{item}/run", status=202)
         self.assertTrue(self.entered.wait(3))

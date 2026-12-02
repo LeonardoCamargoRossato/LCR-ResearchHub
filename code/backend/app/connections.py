@@ -2,19 +2,24 @@ import json
 from collections.abc import Callable
 from typing import Literal
 from time import monotonic
+from datetime import datetime, timezone
+import os
 
-from .providers.registry import BASE_COMPLEMENTARY, FUTURE, PRIMARY, PROVIDERS
+from . import credential_files
+from .providers.registry import BASE_COMPLEMENTARY, PROVIDERS
+from .providers.inventory import GROUPS, INVENTORY, ORDER
 
 import keyring
 from fastapi import APIRouter, HTTPException
 from pydantic import AliasChoices, BaseModel, Field, SecretStr
 
-Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc", "pubmed", "openalex"]
+Provider = Literal["scopus", "wos", "ieee_xplore", "semantic_scholar", "springer_nature", "arxiv", "crossref", "europe_pmc", "pubmed", "openalex", "nasa_ads", "springer_oa", "doaj", "plos", "aps_harvest", "jstage"]
 router = APIRouter(prefix="/api")
 SERVICE = "LCR Research Hub"
 profiles = {}
 states = {}
 remembered = {}
+store_kind = {}
 validated = {}
 validator: Callable
 
@@ -41,36 +46,47 @@ def secure_store():
 
 
 def profile_for(provider):
-    if PROVIDERS[provider].authentication == "none":
+    definition = PROVIDERS.get(provider)
+    if definition and definition.authentication == "none":
         return None
     if provider not in profiles:
         try:
             store = secure_store()
             raw = store.get_password(SERVICE, provider) if store else None
+        except Exception:
+            raw = None
+        kind = "keyring"
+        try:
+            if not raw:
+                raw = credential_files.load(provider)
+                kind = "file"
             if raw:
                 profiles[provider] = Profile.model_validate_json(raw)
                 remembered[provider] = True
+                store_kind[provider] = kind
         except Exception:
             pass
     return profiles.get(provider)
 
 
 def selectable(provider):
-    return provider in PRIMARY | BASE_COMPLEMENTARY or bool(states.get(provider, {}).get("metadata_validated"))
+    return provider in {"scopus", "wos", "ieee_xplore", "springer_nature"} | BASE_COMPLEMENTARY or bool(states.get(provider, {}).get("metadata_validated"))
 
 
 def public(provider):
     profile = profile_for(provider)
+    authentication = PROVIDERS[provider].authentication if provider in PROVIDERS else "key"
     return {
         "credentials_configured": profile is not None,
         "selectable": selectable(provider),
-        "configured": profile is not None or PROVIDERS[provider].authentication in {"none", "optional key"},
+        "configured": profile is not None or authentication in {"none", "optional key"},
         "institution": profile.institution if profile else "UFRGS",
         "mode": profile.mode if profile else "starter",
         "allow_enrichment": profile.allow_enrichment if profile else False,
         "scopus_full": profile.scopus_full if profile else False,
         "remembered": remembered.get(provider, False),
-        **states.get(provider, {"state": "Aguardando validação" if profile or PROVIDERS[provider].authentication in {"none", "optional key"} else "Não configurado"}),
+        "credential_storage": store_kind.get(provider),
+        **states.get(provider, {"state": "Aguardando validação" if profile or authentication in {"none", "optional key"} else "Não configurado"}),
     }
 
 
@@ -91,16 +107,21 @@ def observe_acquisition(provider, profile, progress, records):
 @router.get("/providers")
 def providers():
     published = []
-    for key, value in PROVIDERS.items():
+    ordered = [key for group in GROUPS.values() for key in group] + [key for key in INVENTORY if key not in ORDER]
+    for key in ordered:
+        inventory = INVENTORY[key]
+        source = {**inventory, "group": ORDER.get(key, "technical")}
+        if key not in PROVIDERS:
+            published.append({**source, "implementation": "planned", "selectable": False})
+            continue
+        value = PROVIDERS[key]
         connection = public(key)
-        published.append({**value.catalog(key), "selectable": connection["selectable"],
+        published.append({**value.catalog(key), **source, "selectable": connection["selectable"],
                           "credentials_configured": connection["credentials_configured"],
                           "connection_state": connection["state"], "authentication_verified": connection.get("authentication_verified", False),
                           "live_validated": connection.get("metadata_validated", False), "quota": connection.get("quota", {}),
                           "reasons": connection.get("reasons", []), "message": connection.get("message")})
-
-    return {"scopus": ["standard"], "wos": ["starter", "expanded"],
-            "providers": [*published, FUTURE]}
+    return {"scopus": ["standard"], "wos": ["starter", "expanded"], "providers": published}
 
 
 @router.get("/connections")
@@ -110,7 +131,7 @@ def connections():
 
 @router.post("/connections/{provider}/configure")
 def configure(provider: Provider, profile: Profile):
-    if PROVIDERS[provider].authentication == "none":
+    if provider in PROVIDERS and PROVIDERS[provider].authentication == "none":
         raise HTTPException(409, "Este provedor dispensa credenciais.")
     previous = profile_for(provider)
     if previous and remembered.get(provider) and not profile.remember:
@@ -119,16 +140,31 @@ def configure(provider: Provider, profile: Profile):
     states.pop(provider, None)
     validated.pop(provider, None)
     remembered[provider] = False
-    try:
-        store = secure_store() if profile.remember else None
-        if store:
-            payload = profile.model_dump(exclude={"api_key", "token"})
-            payload["api_key"] = profile.api_key.get_secret_value()
-            payload["token"] = profile.token.get_secret_value() if profile.token else None
-            store.set_password(SERVICE, provider, json.dumps(payload))
+    if profile.remember:
+        payload = profile.model_dump(exclude={"api_key", "token"})
+        payload["api_key"] = profile.api_key.get_secret_value()
+        payload["token"] = profile.token.get_secret_value() if profile.token else None
+        serialized = json.dumps(payload)
+        try:
+            store = secure_store()
+            if store:
+                try:
+                    store.set_password(SERVICE, provider, serialized)
+                except Exception:
+                    if store_kind.get(provider) == "keyring":
+                        raise
+                    store = None
+            if store:
+                if store_kind.get(provider) == "file":
+                    credential_files.change(provider, None)
+                store_kind[provider] = "keyring"
+            else:
+                credential_files.change(provider, serialized)
+                store_kind[provider] = "file"
             remembered[provider] = True
-    except Exception:
-        pass
+        except Exception:
+            remembered[provider] = bool(store_kind.get(provider))
+            return {**public(provider), "memory_only": True}
     return {**public(provider), "memory_only": profile.remember and not remembered[provider]}
 
 
@@ -141,6 +177,7 @@ def validate(provider: Provider, refresh: bool = False):
         return public(provider)
     states[provider] = {"state": "Validando conexão"}
     result = validator(provider, profile)
+    result["tested_at"] = datetime.now(timezone.utc).isoformat()
     if profiles.get(provider) is profile:
         states[provider] = result
         if result["state"].startswith("Conectado"):
@@ -155,14 +192,18 @@ def remove(provider: Provider):
     profile_for(provider)
     if remembered.get(provider):
         try:
-            store = secure_store()
-            if not store:
-                raise RuntimeError()
-            store.delete_password(SERVICE, provider)
+            if store_kind.get(provider) == "file":
+                credential_files.change(provider, None)
+            else:
+                store = secure_store()
+                if not store:
+                    raise RuntimeError()
+                store.delete_password(SERVICE, provider)
         except Exception:
             raise HTTPException(503, "Desbloqueie o chaveiro para remover a credencial salva.") from None
     profiles.pop(provider, None)
     remembered.pop(provider, None)
+    store_kind.pop(provider, None)
     states.pop(provider, None)
     validated.pop(provider, None)
     return public(provider)
@@ -185,3 +226,19 @@ def batch(payload: Batch):
         except HTTPException as error:
             result[provider] = {**public(provider), "message": error.detail}
     return result
+
+
+class EnvironmentImport(BaseModel):
+    remember: bool = False
+
+
+@router.post("/credentials/import-environment")
+def import_environment(options: EnvironmentImport):
+    imported = []
+    for provider, key in credential_files.imported():
+        if provider not in INVENTORY or profile_for(provider) is not None:
+            continue
+        token = (os.environ.get("ELSEVIER_INST_TOKEN") or "").strip() or None if provider == "scopus" else None
+        configure(provider, Profile(api_key=key, token=token, remember=options.remember))
+        imported.append(provider)
+    return {"imported": imported}
