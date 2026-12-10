@@ -1,0 +1,30 @@
+{
+  "name": "LCR Research Hub",
+  "short_name": "LCR Research Hub",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "browser",
+  "background_color": "#080c24",
+  "theme_color": "#080c24",
+  "icons": [
+    {
+      "src": "assets/branding/app-icon/Icon192-v1.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/branding/app-icon/Icon512-v1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/branding/app-icon/IconMaskable512-v1.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

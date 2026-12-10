@@ -1,0 +1,43 @@
+{
+  "asset_id": "app-icon",
+  "app": "LCR Research Hub",
+  "purpose": "Browser favicon and mobile home-screen shortcut",
+  "source": "design/branding/app-icon/Original.png",
+  "origin": "Original generated artwork commissioned by repository owner",
+  "approval": "Implementation and publication requested by owner; visual acceptance pending",
+  "access": "public",
+  "consumers": [
+    "code/index.html",
+    "code/public/manifest.webmanifest"
+  ],
+  "derivatives": [
+    {
+      "path": "code/public/assets/branding/app-icon/Icon32-v1.png",
+      "sha256": "d06a1844094034b5b2cbb77921c3ec1c5f07011c32e6b4e6364a0de05c482d20"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/Icon48-v1.png",
+      "sha256": "373e5de0837138e0396984cd1415183b74c2723dead63f17ab4e33dc1638ea73"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/Icon180-v1.png",
+      "sha256": "f9920a9f8e6cad4902fe19981d862f4edb88cf01e5eedb18f1cff0eecb31e13a"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/Icon192-v1.png",
+      "sha256": "de4d82a8d8e38502e5b5fe040719900dcc5f03d66cfd8d4c9c2fb4df7aa9a3da"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/Icon512-v1.png",
+      "sha256": "c3475048b118b588ec0e16b511a1726cdebed1b06642c1d3f0eba0d66d65ffdd"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/IconMaskable512-v1.png",
+      "sha256": "23fb854ebc14a324228336aa43441f0ecd4bd7f63907af5588f9e9f75649dba9"
+    },
+    {
+      "path": "code/public/assets/branding/app-icon/Favicon-v1.ico",
+      "sha256": "999bc26f1be361e9809a42fc3734bae00f132253d5d3225b9017adb782571572"
+    }
+  ]
+}
