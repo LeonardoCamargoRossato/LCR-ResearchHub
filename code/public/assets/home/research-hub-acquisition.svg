@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 560" role="img" aria-labelledby="title desc">
+<title id="title">Scientific data acquisition hub</title><desc id="desc">Academic sources converge into an organized research data hub.</desc>
+<defs><linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#eef4ff"/><stop offset="1" stop-color="#f9fbff"/></linearGradient><linearGradient id="hub" x1="0" x2="1"><stop stop-color="#2457d6"/><stop offset="1" stop-color="#6c8ff0"/></linearGradient></defs>
+<rect x="18" y="18" width="684" height="524" rx="38" fill="url(#bg)" stroke="#d9e4f7" stroke-width="2"/>
+<g fill="none" stroke="#9bb5ea" stroke-width="3" opacity=".75"><path d="M130 120 C235 140 245 235 315 270"/><path d="M104 328 C220 315 250 300 315 285"/><path d="M188 456 C245 390 270 335 320 302"/><path d="M590 130 C510 164 476 225 414 260"/><path d="M624 337 C520 320 480 301 417 291"/><path d="M534 454 C490 385 455 330 404 304"/></g>
+<g fill="#fff" stroke="#b4c8ed" stroke-width="3"><circle cx="112" cy="112" r="48"/><circle cx="96" cy="326" r="48"/><circle cx="184" cy="456" r="48"/><circle cx="602" cy="120" r="48"/><circle cx="626" cy="342" r="48"/><circle cx="536" cy="456" r="48"/></g>
+<g fill="#2b5fd8" font-family="Arial,sans-serif" font-size="24" font-weight="700" text-anchor="middle"><text x="112" y="121">A</text><text x="96" y="335">B</text><text x="184" y="465">C</text><text x="602" y="129">D</text><text x="626" y="351">E</text><text x="536" y="465">F</text></g>
+<g transform="translate(275 210)"><circle cx="85" cy="85" r="108" fill="#dce7ff" opacity=".8"/><circle cx="85" cy="85" r="78" fill="url(#hub)" stroke="#fff" stroke-width="8"/><path d="M55 86h60M85 56v60M63 64l44 44M107 64 63 108" stroke="#fff" stroke-width="9" stroke-linecap="round"/><circle cx="85" cy="85" r="14" fill="#fff"/></g>
+<g transform="translate(302 410)" fill="#fff" stroke="#9bb5ea" stroke-width="3"><rect width="116" height="64" rx="9"/><path d="M18 20h80M18 34h66M18 48h45" stroke="#4773d8" stroke-width="5" stroke-linecap="round"/></g>
+<g fill="#526d9e" font-family="Arial,sans-serif" font-size="15" text-anchor="middle"><text x="112" y="70">official</text><text x="96" y="284">source</text><text x="602" y="78">metadata</text><text x="626" y="396">records</text><text x="184" y="414">papers</text><text x="536" y="414">archives</text></g>
+</svg>
