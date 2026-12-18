@@ -18,3 +18,17 @@ html:has(.hero-home),body:has(.hero-home){overflow-x:hidden}
 @media (max-width:850px){.app:has(.hero-home){height:auto;min-height:100dvh;overflow:visible}.app:has(.hero-home) main{display:block}.app:has(.hero-home) .hero-home{height:auto;min-height:calc(100dvh - 128px);padding-top:24px}.app:has(.hero-home) footer{flex-basis:auto}.hero-visual img{max-height:min(30dvh,260px)}}
 @media (max-width:420px),(max-height:620px){.app:has(.hero-home) .hero-home{padding-top:14px;padding-bottom:10px}.hero-visual img{max-height:22dvh}.hero-home h1{font-size:clamp(38px,12vw,54px);margin-bottom:10px}.hero-home .lead{font-size:clamp(20px,6vw,28px);margin-bottom:10px}.hero-description{font-size:15px!important;line-height:1.35!important}.hero-actions{margin-top:14px}.compact{margin-top:12px!important}.hero-utility{margin-top:8px}}
 @media (min-width:421px) and (max-width:850px) and (min-height:700px){.hero-visual img{max-height:28dvh}}
+
+/* MIN-03 stability: scale the desktop illustration from column width, not a height breakpoint. */
+@media (min-width:851px){
+  .app:has(.hero-home) .hero-visual{height:clamp(300px,calc(100dvh - 180px),520px);min-height:0;align-self:center}
+  .app:has(.hero-home) .hero-visual img{width:min(clamp(280px,36vw,540px),calc(100dvh - 190px));height:auto;max-height:none;aspect-ratio:720 / 560;object-fit:contain;flex:0 0 auto}
+}
+@media (max-width:850px){
+  .app:has(.hero-home) .hero-visual{height:clamp(150px,28dvh,300px);min-height:0}
+  .app:has(.hero-home) .hero-visual img{width:clamp(180px,72vw,420px);height:auto;max-height:none;aspect-ratio:720 / 560;object-fit:contain}
+}
+@media (max-width:420px),(max-height:620px){
+  .app:has(.hero-home) .hero-visual{height:clamp(120px,24dvh,220px)}
+  .app:has(.hero-home) .hero-visual img{width:clamp(160px,68vw,320px)}
+}
