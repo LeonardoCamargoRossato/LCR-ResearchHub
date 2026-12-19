@@ -1,0 +1,3 @@
+# Home real-product image integration
+
+The repository currently does not contain an approved screenshot asset from the LCR Portfolio for the Research Hub selection/database screen. This alignment keeps the existing self-contained SVG prototype at `code/public/assets/home/research-hub-acquisition.svg` and does not invent or replace it. A future asset task may add the approved original plus optimized derivative after its source and usage rights are confirmed.
